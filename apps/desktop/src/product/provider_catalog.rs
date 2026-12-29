@@ -19,9 +19,9 @@ impl ProviderInfo {
 
 pub const STT: &[ProviderInfo] = &[
     ProviderInfo {
-        id: "anarlog",
-        name: "Anarlog",
-        badge: Some("Recommended"),
+        id: "local_file",
+        name: "Whisper",
+        badge: Some("Recommended · Local"),
         base_url: "",
         needs_base_url: false,
         needs_api_key: false,
@@ -49,9 +49,9 @@ pub const STT: &[ProviderInfo] = &[
         built_in: true,
     },
     ProviderInfo {
-        id: "local_file",
-        name: "Whisper",
-        badge: Some("On device"),
+        id: "anarlog",
+        name: "Anarlog",
+        badge: None,
         base_url: "",
         needs_base_url: false,
         needs_api_key: false,
@@ -462,9 +462,19 @@ pub const STT: &[ProviderInfo] = &[
 
 pub const LLM: &[ProviderInfo] = &[
     ProviderInfo {
+        id: "local",
+        name: "Local GGUF (llama.cpp)",
+        badge: Some("Recommended · Local"),
+        base_url: "",
+        needs_base_url: false,
+        needs_api_key: false,
+        subscription: false,
+        built_in: true,
+    },
+    ProviderInfo {
         id: "anarlog",
         name: "Anarlog",
-        badge: Some("Recommended"),
+        badge: None,
         base_url: "",
         needs_base_url: false,
         needs_api_key: false,
@@ -1125,7 +1135,7 @@ pub fn default_stt_model(provider: &str) -> Option<&'static str> {
         "zoom_scribe" => "zoom-scribe-multilingual",
         "soniqo" => "soniqo-parakeet-streaming",
         "apple_speech" => "apple-speech",
-        "local_file" => "local-file",
+        "local_file" => "whisper-large-turbo",
         "deepgram" => "nova-3-general",
         "assemblyai" => "assemblyai-stt-3-7",
         "openai" => "gpt-live-transcribe",

@@ -1,9 +1,9 @@
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(soniqo_swift_linked)]
 mod macos;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(soniqo_swift_linked)]
 pub(crate) use macos::*;
 
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(not(soniqo_swift_linked))]
 mod unsupported;
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(not(soniqo_swift_linked))]
 pub(crate) use unsupported::*;

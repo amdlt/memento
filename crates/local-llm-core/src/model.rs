@@ -1,8 +1,10 @@
 #[cfg(target_arch = "aarch64")]
 pub static SUPPORTED_MODELS: &[SupportedModel] = &[
+    SupportedModel::Qwen2p5_3bQ4,
+    SupportedModel::Qwen2p5_7bQ4,
+    SupportedModel::Gemma3_4bQ4,
     SupportedModel::Llama3p2_3bQ4,
     SupportedModel::AnarlogLLM,
-    SupportedModel::Gemma3_4bQ4,
 ];
 
 #[cfg(not(target_arch = "aarch64"))]

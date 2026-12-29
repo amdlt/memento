@@ -671,7 +671,7 @@ impl ProviderServices {
             languages,
             keywords,
             num_speakers: None,
-            min_speakers: None,
+            min_speakers: Some(2),
             max_speakers: None,
             known_speakers: Vec::new(),
         })

@@ -116,14 +116,11 @@ impl Engine {
 
     #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     async fn serve(&self, path: PathBuf) -> Result<String> {
-        self.serve_loadable(path, |path| {
-            anlg_whisper_local::LoadedWhisper::builder()
-                .model_path(path.to_string_lossy().into_owned())
-                .build()
-                .map(drop)
-                .map_err(|error| failure(format!("Could not load the whisper.cpp model: {error}")))
-        })
-        .await
+        // Quiet-capture optimization for 16 GB unified memory: only inspect file header
+        // when binding the local batch endpoint; TranscribeService lazy-loads Whisper
+        // on-demand after the call stops and evicts it automatically after 45s idle.
+        self.serve_loadable(path, |path| inspect(&path).map(drop))
+            .await
     }
 
     #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]

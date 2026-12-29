@@ -227,6 +227,10 @@ impl NoteView {
             })
             .when_some(self.home_chip(colors, cx), |row, chip| {
                 row.child("·").child(chip)
+            })
+            .when(!show_title, |row| {
+                row.child("·")
+                    .child(self.summary_language_pill(colors, cx))
             });
         div()
             .debug_selector(|| "note-body-header".into())
@@ -252,5 +256,69 @@ impl NoteView {
                 )
             })
             .child(row)
+    }
+
+    fn summary_language_pill(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let active = self.details.summary_language.as_deref();
+        let pill_option = |id: &'static str,
+                           label: &'static str,
+                           target: Option<&'static str>,
+                           selected: bool| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .a11y_button(label)
+                .px(px(6.))
+                .py(px(1.))
+                .rounded(px(4.))
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .cursor_pointer()
+                .when_else(
+                    selected,
+                    |el| {
+                        el.font_weight(FontWeight::SEMIBOLD)
+                            .bg(colors.accent)
+                            .text_color(colors.foreground)
+                    },
+                    |el| {
+                        el.text_color(colors.muted_foreground)
+                            .hover(|s| s.text_color(colors.foreground))
+                    },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_summary_language(target, cx);
+                }))
+                .child(label)
+        };
+
+        div()
+            .debug_selector(|| "summary-language-pill".into())
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .px(px(3.))
+            .py(px(1.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(colors.border)
+            .child(pill_option(
+                "summary-lang-auto",
+                "Auto",
+                None,
+                active.is_none(),
+            ))
+            .child(pill_option(
+                "summary-lang-en",
+                "EN",
+                Some("en"),
+                active == Some("en"),
+            ))
+            .child(pill_option(
+                "summary-lang-fr",
+                "FR",
+                Some("fr"),
+                active == Some("fr"),
+            ))
     }
 }

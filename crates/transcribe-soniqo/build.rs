@@ -73,9 +73,28 @@ fn metal_compiler_runs(developer_dir: Option<&Path>) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn metal_developer_dir() -> Option<PathBuf> {
-    if has_metal_compiler(None) {
-        return None;
+fn supports_metal_3_2(developer_dir: Option<&Path>) -> bool {
+    let probe = env::temp_dir().join(format!("soniqo_metal32_probe_{}.metal", std::process::id()));
+    let air = env::temp_dir().join(format!("soniqo_metal32_probe_{}.air", std::process::id()));
+    if fs::write(&probe, b"kernel void probe() {}\n").is_err() {
+        return false;
+    }
+    let ok = xcrun(developer_dir)
+        .args(["-sdk", "macosx", "metal", "-x", "metal", "-std=metal3.2", "-c"])
+        .arg(&probe)
+        .arg("-o")
+        .arg(&air)
+        .output()
+        .is_ok_and(|out| out.status.success());
+    let _ = fs::remove_file(&probe);
+    let _ = fs::remove_file(&air);
+    ok
+}
+
+#[cfg(target_os = "macos")]
+fn try_metal32_developer_dir() -> Result<Option<PathBuf>, String> {
+    if has_metal_compiler(None) && supports_metal_3_2(None) {
+        return Ok(None);
     }
 
     let installed = ["/Applications/Xcode.app", "/Applications/Xcode-beta.app"]
@@ -86,26 +105,12 @@ fn metal_developer_dir() -> Option<PathBuf> {
 
     if let Some(developer_dir) = installed
         .iter()
-        .find(|candidate| has_metal_compiler(Some(candidate)))
+        .find(|candidate| has_metal_compiler(Some(candidate)) && supports_metal_3_2(Some(candidate)))
     {
-        return Some(developer_dir.clone());
+        return Ok(Some(developer_dir.clone()));
     }
 
-    let Some(developer_dir) = installed.first() else {
-        panic!(
-            "no Metal compiler found; the Command Line Tools do not ship one. \
-             Install Xcode, then run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-             xcodebuild -downloadComponent MetalToolchain` and rebuild"
-        );
-    };
-
-    panic!(
-        "no usable Metal compiler; {} is missing the Metal Toolchain component. \
-         Run `DEVELOPER_DIR={} xcodebuild -downloadComponent MetalToolchain` and rebuild \
-         (no sudo or `xcode-select` change is needed)",
-        developer_dir.display(),
-        developer_dir.display()
-    )
+    Err("Metal 3.2 toolchain (Xcode 16+) not found; skipping optional Soniqo MLX/Swift bridge (on-device Whisper + CoreML Pyannote remain active)".to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -526,7 +531,7 @@ fn compile_mlx_metallib(swift_build_dir: &Path, profile: &str) -> PathBuf {
     });
 
     let include_root = mlx_swift_dir.join("Source").join("Cmlx").join("mlx");
-    let developer_dir = metal_developer_dir();
+    let developer_dir = try_metal32_developer_dir().expect("verified before compile_mlx_metallib");
     let mut air_files = Vec::with_capacity(metal_sources.len());
 
     for (index, source) in metal_sources.iter().enumerate() {
@@ -630,6 +635,7 @@ fn build_mlx_metallib() {
 }
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(soniqo_swift_linked)");
     #[cfg(target_os = "macos")]
     {
         if !target_is_macos_apple_silicon() {
@@ -639,7 +645,10 @@ fn main() {
             return;
         }
 
-        metal_developer_dir();
+        if let Err(reason) = try_metal32_developer_dir() {
+            println!("cargo:warning={reason}");
+            return;
+        }
 
         let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
         let swift_build_dir = out_dir.join("swift-rs").join("soniqo-swift");
@@ -655,6 +664,7 @@ fn main() {
             println!("cargo:rustc-link-arg=-Wl,-rpath,{path}");
         }
 
+        println!("cargo:rustc-cfg=soniqo_swift_linked");
         println!("cargo:rustc-link-lib=c++");
         println!("cargo:rerun-if-changed=swift-lib/src");
         println!("cargo:rerun-if-changed=swift-lib/Package.swift");

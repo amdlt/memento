@@ -417,10 +417,15 @@ mod tests {
     }
 
     #[test]
-    fn open_note_recording_defaults_on_after_preferences_load_and_respects_vetoes() {
+    fn open_note_recording_defaults_to_confirm_banner_and_respects_opt_in_and_vetoes() {
         use serde_json::json;
         assert!(!Prefs(None).auto_start_open_note());
-        assert!(Prefs(Some(&snapshot(&[]))).auto_start_open_note());
+        assert!(!Prefs(Some(&snapshot(&[]))).auto_start_open_note());
+        let enabled = snapshot(&[
+            ("auto_start_open_note", json!(true), "Device"),
+            ("auto_start_scheduled_meetings", json!(true), "Device"),
+        ]);
+        assert!(Prefs(Some(&enabled)).auto_start_open_note());
         for veto in [
             ("auto_start_open_note", json!(false), "Device"),
             ("notification_disabled", json!(true), "Device"),
@@ -428,7 +433,13 @@ mod tests {
             ("notification_recording", json!(false), "Device"),
             ("auto_start_scheduled_meetings", json!(false), "Managed"),
         ] {
-            assert!(!Prefs(Some(&snapshot(&[veto]))).auto_start_open_note());
+            let mut entries = vec![
+                ("auto_start_open_note", json!(true), "Device"),
+                ("auto_start_scheduled_meetings", json!(true), "Device"),
+            ];
+            entries.retain(|(k, _, _)| *k != veto.0);
+            entries.push(veto);
+            assert!(!Prefs(Some(&snapshot(&entries))).auto_start_open_note());
         }
     }
 

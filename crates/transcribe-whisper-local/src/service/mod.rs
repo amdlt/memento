@@ -21,6 +21,7 @@ pub(crate) struct Segment {
     pub duration: f64,
     pub confidence: f64,
     pub language: Option<String>,
+    pub words: Vec<anlg_whisper_local::WordTiming>,
 }
 
 pub(crate) fn parse_listen_params(query: &str) -> Result<ListenParams, serde_html_form::de::Error> {
@@ -126,6 +127,7 @@ fn build_chunk_segments(
                     duration: 0.0,
                     confidence: segment.confidence() as f64,
                     language: segment.language().map(|value| value.to_string()),
+                    words: segment.words,
                 },
             ))
         })
@@ -136,10 +138,19 @@ fn build_chunk_segments(
     }
 
     if raw_segments.len() == 1 {
+        let (raw_start, raw_end, mut single) = raw_segments.into_iter().next().unwrap();
+        let (seg_start, seg_dur) = if raw_end > raw_start && raw_end <= chunk_duration_sec + 0.5 {
+            let s = raw_start.max(0.0).min(chunk_duration_sec);
+            let e = raw_end.min(chunk_duration_sec).max(s + 0.05);
+            (chunk_start_sec + s, (e - s).min(chunk_duration_sec))
+        } else {
+            (chunk_start_sec, chunk_duration_sec)
+        };
+        rebase_segment_words(&mut single.words, raw_start, raw_end, seg_start, seg_dur);
         return vec![Segment {
-            start: chunk_start_sec,
-            duration: chunk_duration_sec,
-            ..raw_segments.into_iter().next().unwrap().2
+            start: seg_start,
+            duration: seg_dur,
+            ..single
         }];
     }
 
@@ -149,12 +160,42 @@ fn build_chunk_segments(
     raw_segments
         .into_iter()
         .zip(timings)
-        .map(|((_, _, segment), (start_offset, duration))| Segment {
-            start: chunk_start_sec + start_offset,
-            duration,
-            ..segment
+        .map(|((raw_start, raw_end, mut segment), (start_offset, duration))| {
+            let seg_start = chunk_start_sec + start_offset;
+            rebase_segment_words(&mut segment.words, raw_start, raw_end, seg_start, duration);
+            Segment {
+                start: seg_start,
+                duration,
+                ..segment
+            }
         })
         .collect()
+}
+
+fn rebase_segment_words(
+    words: &mut [anlg_whisper_local::WordTiming],
+    raw_start: f64,
+    raw_end: f64,
+    target_start: f64,
+    target_duration: f64,
+) {
+    if words.is_empty() || target_duration <= 0.0 {
+        return;
+    }
+    let raw_span = (raw_end - raw_start).max(0.05);
+    let scale = if raw_end > raw_start {
+        target_duration / raw_span
+    } else {
+        1.0
+    };
+    let target_end = target_start + target_duration;
+    for w in words.iter_mut() {
+        let rel_s = (w.start - raw_start).max(0.0) * scale;
+        let rel_e = (w.end - raw_start).max(0.0) * scale;
+        w.start = (target_start + rel_s).clamp(target_start, target_end);
+        w.end = (target_start + rel_e)
+            .clamp(w.start + 0.02, target_end.max(w.start + 0.02));
+    }
 }
 
 fn normalize_raw_segment_timings(

@@ -53,7 +53,7 @@
       "general",
       "export_format"
     ],
-    "default": "pdf"
+    "default": "markdown"
   },
   "export_include_memo": {
     "type": "boolean",
@@ -61,7 +61,7 @@
       "general",
       "export_include_memo"
     ],
-    "default": false
+    "default": true
   },
   "export_include_summary": {
     "type": "boolean",
@@ -77,7 +77,7 @@
       "general",
       "export_include_transcript"
     ],
-    "default": false
+    "default": true
   },
   "autostart": {
     "type": "boolean",
@@ -93,7 +93,7 @@
       "general",
       "automatic_updates"
     ],
-    "default": true
+    "default": false
   },
   "restart_for_updates": {
     "type": "boolean",
@@ -109,7 +109,7 @@
       "general",
       "model_catalog_updates"
     ],
-    "default": true
+    "default": false
   },
   "antigravity_enabled": {
     "type": "boolean",
@@ -150,7 +150,7 @@
       "general",
       "auto_start_scheduled_meetings"
     ],
-    "default": true
+    "default": false
   },
   "auto_join_scheduled_meetings": {
     "type": "boolean",
@@ -363,7 +363,7 @@
       "general",
       "auto_start_open_note"
     ],
-    "default": true
+    "default": false
   },
   "notification_summary_complete": {
     "type": "boolean",
@@ -443,7 +443,7 @@
       "general",
       "telemetry_consent"
     ],
-    "default": true
+    "default": false
   },
   "crash_reporting_consent": {
     "type": "boolean",
@@ -451,7 +451,7 @@
       "general",
       "crash_reporting_consent"
     ],
-    "default": true
+    "default": false
   },
   "lock_app": {
     "type": "boolean",
@@ -491,7 +491,7 @@
       "general",
       "cloud_sync_enabled"
     ],
-    "default": true
+    "default": false
   },
   "ai_language": {
     "type": "string",
@@ -507,7 +507,7 @@
       "language",
       "spoken_languages"
     ],
-    "default": "[]"
+    "default": "[\"en\",\"fr\"]"
   },
   "summary_use_main_language": {
     "type": "boolean",
@@ -579,21 +579,23 @@
       "notification",
       "mic_active_threshold"
     ],
-    "default": 15
+    "default": 8
   },
   "current_llm_provider": {
     "type": "string",
     "path": [
       "ai",
       "current_llm_provider"
-    ]
+    ],
+    "default": "local"
   },
   "current_llm_model": {
     "type": "string",
     "path": [
       "ai",
       "current_llm_model"
-    ]
+    ],
+    "default": "llm-qwen2-5-3b-q4"
   },
   "current_llm_reasoning_effort": {
     "type": "string",
@@ -608,14 +610,16 @@
     "path": [
       "ai",
       "current_stt_provider"
-    ]
+    ],
+    "default": "local_file"
   },
   "current_stt_model": {
     "type": "string",
     "path": [
       "ai",
       "current_stt_model"
-    ]
+    ],
+    "default": "whisper-large-turbo"
   },
   "local_stt_model_path": {
     "type": "string",

@@ -2,37 +2,50 @@
 
 <img width="110" src="apps/desktop/packaging/icons/stable/128x128@2x.png" alt="anarlog icon" />
 
-<h1>anarlog</h1>
+<h1>anarlog — local macOS edition</h1>
 
-<p><b>The local-first, open-source AI notepad for meetings.</b></p>
-
-<p>
-    <a href="https://anarlog.so">Website</a>
-    &nbsp;•&nbsp;
-    <a href="https://anarlog.so/download">Download</a>
-    &nbsp;•&nbsp;
-    <a href="https://docs.anarlog.so">Docs</a>
-    &nbsp;•&nbsp;
-    <a href="https://anarlog.so/eu">EU &amp; GDPR</a>
-    &nbsp;•&nbsp;
-    <a href="https://anarlog.so/security">Security</a>
-    &nbsp;•&nbsp;
-    <a href="https://anarlog.so/discord">Discord</a>
-    &nbsp;•&nbsp;
-    <a href="https://www.reddit.com/r/anarlog/">r/anarlog</a>
-    &nbsp;•&nbsp;
-    <a href="https://x.com/anarlogapp">@anarlogapp</a>
-  </p>
+<p><b>A 100% local, pure-MIT macOS fork of <a href="https://github.com/fastrepl/anarlog">fastrepl/anarlog</a> built for bilingual (English/French) Granola-style meeting notes on Apple Silicon.</b></p>
 
 <p>
-    <a href="https://github.com/fastrepl/anarlog"><img src="https://img.shields.io/github/stars/fastrepl/anarlog?style=flat&color=ffe09d" alt="GitHub stars" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="MIT license" /></a>
-    <a href="https://anarlog.so/discord"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
-  </p>
-
-<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog demo: a sample meeting agenda, live transcript, and summary. The team will launch the beta Friday. Mina will send invites by noon." />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20(100%25)-black" alt="Pure MIT license" /></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-111111" alt="macOS Apple Silicon" />
+  <img src="https://img.shields.io/badge/cloud-zero%20%2F%20offline-2ea44f" alt="100% local" />
+</p>
 
 </div>
+
+---
+
+## What This Fork Changes
+
+Upstream [fastrepl/anarlog](https://github.com/fastrepl/anarlog) is a local-first Rust/GPUI meeting notepad with optional cloud services and a mixed-license `enterprise/` directory. This fork turns it into a **strictly local, daily-driver macOS app** engineered for **16 GB Apple Silicon MacBooks** (macOS 14.2+ / 15 Sequoia+):
+
+1. **100% Pure MIT & Zero Telemetry:** Removed the proprietary `enterprise/` directory and `LICENSE.enterprise`, disabled analytics/crash telemetry, CloudSync, and background update checks by default. Nothing leaves your Mac.
+2. **Subtle 1-Click Meeting Detection:** Watches microphone activation across Zoom, Google Meet, Microsoft Teams, Slack, and FaceTime (`8s` threshold) and pops a subtle *"Take notes?"* confirmation banner instead of recording unprompted or sending a bot into the call.
+3. **Quiet Capture Memory Discipline (16 GB RAM Friendly):** Records dual-track crash-safe audio (`Track 0 = Your Mic`, `Track 1 = System Audio` with echo bleed suppression) with **0 MB of AI weights loaded in RAM during the call**—zero fan noise or video-call stutter. Models load sequentially *after* you press Stop and auto-evict when idle.
+4. **Bilingual English ↔ French Code-Switching + Word Timestamps:** Defaults to on-device `Whisper Large-v3-Turbo` (`Q8_0` on Apple Metal) with pause-valley sub-windowing for mid-call EN↔FR switches and UTF-8 byte-reassembled token timestamps (preserving French accents across BPE boundaries).
+5. **CoreML Multi-Speaker Diarization:** Enables Apple Silicon CoreML acceleration on `pyannote-local` to separate multiple remote callers on system audio (`You`, `Speaker 1`, `Speaker 2`, …)—and automatically diarizes your microphone across multiple speakers in the room during in-person meetings.
+6. **Granola-Style Live Notes + Smart EN/FR Merge:** Auto-discovers local `llama-server` (`llama.cpp` on Metal GPU) with **Qwen 2.5 Instruct (3B / 7B Q4_K_M)** to fuse your live rough notes (as the structural priority backbone) with the diarized transcript. Output language automatically matches the language of your live notes (or the call's dominant spoken language if you took no notes), with a **1-click `Auto · EN · FR` pill** on every summary header.
+
+### Quickstart on macOS (Apple Silicon)
+
+```bash
+# 1. Install local Metal LLM runner & Rust toolchain
+brew install llama.cpp cmake pkgconf rustup
+rustup toolchain install 1.98.1
+
+# 2. Download on-device AI models (Whisper Large-v3-Turbo + Qwen 2.5 3B Instruct)
+bash scripts/download-local-models.sh        # pass --7b to also fetch Qwen 2.5 7B
+
+# 3. Build & package signed native macOS bundle (`~/Applications/Anarlog Local.app`)
+cd apps/desktop && cargo build --locked --release && cd ../..
+python3 scripts/package-local-macos-app.py
+open "$HOME/Applications/Anarlog Local.app"
+```
+
+---
+
+## Upstream Anarlog Overview
 
 <br />
 

@@ -252,6 +252,11 @@ impl ModelService {
                 .map_err(failure)?,
         };
         let mut running = self.running.lock().await;
+        // Quiet-capture 16 GB RAM discipline: whenever an on-device STT session is prepared
+        // or run, evict any idle llama-server LLM child so STT/calls have full memory headroom.
+        if !matches!(model, LocalModel::GgufLlm(_)) {
+            let _ = stop_running(&mut running[1]).await;
+        }
         let running = &mut running[model_slot(&model)];
         if let Some(current) = running.as_mut()
             && current.child.try_wait().map_err(failure)?.is_some()
@@ -368,6 +373,11 @@ impl ModelService {
             return Err(failure(MODEL_NOT_DOWNLOADED));
         }
         let mut running = self.running.lock().await;
+        // Quiet-capture 16 GB RAM discipline: whenever an on-device STT session is prepared
+        // or run, evict any idle llama-server LLM child so STT/calls have full memory headroom.
+        if !matches!(model, LocalModel::GgufLlm(_)) {
+            let _ = stop_running(&mut running[1]).await;
+        }
         let running = &mut running[model_slot(&model)];
         match &model {
             LocalModel::Soniqo(_) => {
@@ -450,7 +460,18 @@ impl ModelService {
                     crate::platform::process::async_command(&self.resources.llama_server)
                         .arg("--model")
                         .arg(model.install_path(&self.runtime.directory))
-                        .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+                        .args([
+                            "--host",
+                            "127.0.0.1",
+                            "--port",
+                            &port.to_string(),
+                            "-ngl",
+                            "99",
+                            "-np",
+                            "1",
+                            "-c",
+                            "16384",
+                        ])
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::null())

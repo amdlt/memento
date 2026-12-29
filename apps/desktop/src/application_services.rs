@@ -252,12 +252,7 @@ impl NativeServices {
             },
         };
         let resources = crate::platform::package::Resources::current();
-        let executable = |name| {
-            resources
-                .as_ref()
-                .map(|resources| resources.executable(name))
-                .unwrap_or_default()
-        };
+        let executable = |name: &str| resolve_engine_executable(resources.as_ref(), name);
         let home = std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)
@@ -509,6 +504,40 @@ async fn config(runtime: &RuntimeHandle, storage: &Storage, api: &str) -> Result
 fn sign_in_callback(channel: Option<Channel>) -> String {
     let scheme = channel.map_or("anarlog-dev", |channel| channel.schemes()[0]);
     format!("{scheme}://auth/callback")
+}
+
+fn resolve_engine_executable(
+    resources: Option<&crate::platform::package::Resources>,
+    name: &str,
+) -> PathBuf {
+    if name == "llama-server"
+        && let Some(override_path) = std::env::var_os("LLAMA_SERVER_PATH").map(PathBuf::from)
+        && override_path.is_file()
+    {
+        return override_path;
+    }
+    if let Some(bundled) = resources.map(|r| r.executable(name))
+        && bundled.is_file()
+    {
+        return bundled;
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        let candidate = PathBuf::from(dir).join(name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    resources
+        .map(|r| r.executable(name))
+        .unwrap_or_else(|| PathBuf::from(name))
 }
 
 fn shipping_session(channel: Channel, config: &CloudConfig) -> Result<Arc<dyn SessionStore>> {

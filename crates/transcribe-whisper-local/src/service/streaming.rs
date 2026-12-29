@@ -80,17 +80,11 @@ impl TranscribeServiceBuilder {
             .model_path
             .expect("TranscribeServiceBuilder requires model_path");
         let manager = ModelManagerBuilder::default()
+            .inactivity_timeout(std::time::Duration::from_secs(45))
+            .check_interval(std::time::Duration::from_secs(10))
             .register("default", &model_path)
             .default_model("default")
             .build();
-
-        let warmup_manager = manager.clone();
-        tokio::spawn(async move {
-            match warmup_manager.get(None).await {
-                Ok(_) => tracing::info!("whisper_local_model_warmup_completed"),
-                Err(error) => tracing::warn!(error = %error, "whisper_local_model_warmup_failed"),
-            }
-        });
 
         TranscribeService {
             model_path,

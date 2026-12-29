@@ -5,7 +5,12 @@ edition = "2024"
 
 [features]
 default = []
+coreml = ["anlg-pyannote-local/coreml", "anlg-embedding/coreml"]
 directml = ["anlg-pyannote-local/directml", "anlg-embedding/directml"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+anlg-embedding = { workspace = true, features = ["coreml"] }
+anlg-pyannote-local = { workspace = true, features = ["coreml"] }
 
 [dependencies]
 anlg-audio-chunking = { workspace = true }

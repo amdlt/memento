@@ -8,13 +8,22 @@ mod mock;
 #[cfg(not(feature = "actual"))]
 pub use mock::*;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WordTiming {
+    pub word: String,
+    pub start: f64,
+    pub end: f64,
+    pub confidence: f32,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Segment {
     pub text: String,
     pub language: Option<String>,
     pub start: f64,
     pub end: f64,
     pub confidence: f32,
+    pub words: Vec<WordTiming>,
     pub meta: Option<serde_json::Value>,
 }
 

@@ -142,7 +142,11 @@ impl SoniqoModel {
     }
 
     pub const fn is_available_on_current_platform(self) -> bool {
-        cfg!(all(target_os = "macos", target_arch = "aarch64")) && !self.requires_macos_15()
+        cfg!(all(
+            target_os = "macos",
+            target_arch = "aarch64",
+            soniqo_swift_linked
+        )) && !self.requires_macos_15()
     }
 
     pub(crate) const fn requires_macos_15(self) -> bool {

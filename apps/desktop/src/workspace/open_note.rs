@@ -342,6 +342,7 @@ struct Details {
     is_welcome: Option<bool>,
     lock_row: Option<(&'static str, &'static str, bool)>,
     home: home::Home,
+    pub(super) summary_language: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2063,6 +2064,9 @@ impl NoteView {
                   AND kind IN ('summary', 'template_output') AND deleted_at IS NULL
                   ORDER BY sort_order, id) d
                ) AS summaries,
+               (SELECT CASE WHEN json_valid(a.value_json) THEN json_extract(a.value_json, '$') ELSE a.value_json END
+                FROM app_settings a WHERE a.id = 'gpui_summary_lang:' || s.id LIMIT 1
+               ) AS summary_language,
                {home}
              FROM ({info}) s", home = home::HOME_SQL, info = meeting_info::INFO_QUERY),
             vec![json!(id)],
@@ -2185,7 +2189,62 @@ impl NoteView {
                 || row["has_transcript"].as_bool().unwrap_or(false),
             awaits_retry: row["awaits_retry"].as_i64() == Some(1),
             summaries,
+            summary_language: row["summary_language"]
+                .as_str()
+                .map(str::trim)
+                .filter(|code| matches!(*code, "en" | "fr"))
+                .map(str::to_owned),
         };
+    }
+
+    pub(super) fn set_summary_language(
+        &mut self,
+        lang: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.session_id().cloned() else {
+            return;
+        };
+        self.details.summary_language = lang.map(str::to_owned);
+        cx.notify();
+        let key = crate::meeting::context::summary_lang_setting_key(&session);
+        let code = lang.map(str::to_owned);
+        let Ok(reply) = self.runtime.submit(move |services| async move {
+            match code {
+                Some(code) => {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at".into(),
+                            vec![json!(key), json!(json!(code).to_string())],
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| desktop_runtime::ServiceError::Failed(e.to_string().into()))
+                }
+                None => {
+                    services
+                        .executor
+                        .execute(
+                            "DELETE FROM app_settings WHERE id = ?".into(),
+                            vec![json!(key)],
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| desktop_runtime::ServiceError::Failed(e.to_string().into()))
+                }
+            }
+        }) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if reply.receive().await.is_ok() {
+                let _ = this.update(cx, |this, cx| {
+                    this.regenerate(cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn tabs(&self) -> Vec<NoteTab> {

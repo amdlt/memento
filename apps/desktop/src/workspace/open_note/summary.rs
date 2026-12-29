@@ -1810,7 +1810,7 @@ impl NoteView {
             "Start a Pro trial or add your own LLM API key to generate a summary from this transcript.",
             cx,
         );
-        let get_pro = crate::i18n::t_resolved("Get Pro", cx);
+        let open_models = crate::i18n::t_resolved("Open Settings", cx);
         let add_key = crate::i18n::t_resolved("Add API key", cx);
         centered()
             .min_h(px(504.))
@@ -1855,13 +1855,13 @@ impl NoteView {
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("summary-get-pro", ButtonVariant::Primary, &colors)
+                        Button::new("summary-open-models", ButtonVariant::Primary, &colors)
                             .large()
-                            .label(get_pro.text)
-                            .a11y_language(get_pro.locale)
+                            .label(open_models.text)
+                            .a11y_language(open_models.locale)
                             .shadow_none()
                             .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(WorkspaceEvent::Product(ProductRoute::Billing))
+                                cx.emit(WorkspaceEvent::Product(ProductRoute::Models))
                             })),
                     )
                     .child(

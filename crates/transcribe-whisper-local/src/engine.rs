@@ -36,6 +36,15 @@ impl Engine for WhisperEngine {
             .model
             .transcribe(window.samples)
             .map_err(|error| EngineError(error.to_string()))?;
+        let timings = segments
+            .iter()
+            .flat_map(|seg| seg.words.iter())
+            .map(|w| anlg_transcribe_core::Timing {
+                text: w.word.clone(),
+                start: w.start,
+                end: w.end,
+            })
+            .collect();
         Ok(WindowText {
             text: segments
                 .iter()
@@ -43,7 +52,7 @@ impl Engine for WhisperEngine {
                 .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()
                 .join(" "),
-            timings: Vec::new(),
+            timings,
         })
     }
 }

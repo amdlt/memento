@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(FoundationModels)
 import FoundationModels
+#endif
 import SwiftRs
 
 private struct GenerationRequest: Decodable {
@@ -44,6 +46,7 @@ private func waitForValue<T>(_ operation: @escaping () async -> T) -> T {
   return result
 }
 
+#if canImport(FoundationModels)
 private func availabilityPayload() -> AvailabilityPayload {
   guard #available(macOS 26.0, *) else {
     return AvailabilityPayload(status: "unsupported", reason: "unsupported_os")
@@ -149,6 +152,26 @@ private actor FoundationModelBridge {
     return response
   }
 }
+#else
+private func availabilityPayload() -> AvailabilityPayload {
+  AvailabilityPayload(status: "unsupported", reason: "unsupported_os")
+}
+
+private actor FoundationModelBridge {
+  static let shared = FoundationModelBridge()
+
+  func begin(requestID _: String) {}
+
+  func cancel(requestID _: String) {}
+
+  func generateJSON(requestJSON _: String) async -> String {
+    encodeJSON(
+      GenerationPayload(
+        text: nil,
+        error: "Apple Foundation Models requires macOS 26 or later."))
+  }
+}
+#endif
 
 @_cdecl("_foundation_model_availability")
 public func _foundationModelAvailability() -> SRString {

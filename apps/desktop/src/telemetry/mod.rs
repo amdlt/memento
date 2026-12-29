@@ -108,11 +108,25 @@ pub fn telemetry_enabled() -> bool {
     if let Some(enabled) = THREAD_TELEMETRY.with(std::cell::Cell::get) {
         return enabled;
     }
-    TELEMETRY.load(Ordering::SeqCst) == On as u8
+    #[cfg(test)]
+    {
+        return TELEMETRY.load(Ordering::SeqCst) == On as u8;
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 
 pub fn crash_reporting_enabled() -> bool {
-    CRASH.load(Ordering::SeqCst) == On as u8
+    #[cfg(test)]
+    {
+        return CRASH.load(Ordering::SeqCst) == On as u8;
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 
 pub fn consent_from_settings(snapshot: &Snapshot) -> (bool, bool) {

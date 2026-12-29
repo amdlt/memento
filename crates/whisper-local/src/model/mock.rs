@@ -71,6 +71,7 @@ impl Whisper {
             start: 0.0,
             end: 1.0,
             confidence: 1.0,
+            words: Vec::new(),
             meta: None,
         }])
     }

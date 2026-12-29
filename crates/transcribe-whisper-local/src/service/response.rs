@@ -48,6 +48,23 @@ pub(super) fn build_transcript_response(
 }
 
 pub(super) fn build_stream_words(segment: &crate::service::Segment) -> Vec<stream::Word> {
+    if !segment.words.is_empty() {
+        return segment
+            .words
+            .iter()
+            .filter(|w| !w.word.trim().is_empty())
+            .map(|w| stream::Word {
+                word: w.word.clone(),
+                start: w.start,
+                end: w.end,
+                confidence: w.confidence as f64,
+                speaker: None,
+                punctuated_word: None,
+                language: segment.language.clone(),
+            })
+            .collect();
+    }
+
     let word_strs: Vec<&str> = segment
         .text
         .split_whitespace()
@@ -120,6 +137,7 @@ mod tests {
                 duration: 1.5,
                 confidence: 0.9,
                 language: Some("en".to_string()),
+                words: Vec::new(),
             },
             TranscriptKind::Confirmed,
             &meta,

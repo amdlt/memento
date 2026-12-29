@@ -17,6 +17,170 @@ use super::{
     store::{TranscriptStore, statement, string},
 };
 
+pub const SUMMARY_LANG_KEY_PREFIX: &str = "gpui_summary_lang:";
+
+pub fn summary_lang_setting_key(session: &SessionId) -> String {
+    format!("{SUMMARY_LANG_KEY_PREFIX}{}", session.0)
+}
+
+/// Fast, deterministic English vs French language detector for meeting notes and transcripts.
+/// Returns `Some("fr")` or `Some("en")`, or `None` when there is insufficient signal (<3 words).
+pub fn detect_en_fr_language(text: &str) -> Option<&'static str> {
+    const FR_WORDS: &[&str] = &[
+        "le", "la", "les", "des", "est", "sont", "sur", "avec", "pour", "dans", "nous", "vous",
+        "une", "pas", "plus", "mais", "comme", "tout", "tous", "cette", "ces", "aux", "par",
+        "etre", "être", "avoir", "faire", "fait", "aussi", "donc", "alors", "chez", "sans",
+        "entre", "apres", "après", "avant", "depuis", "pendant", "contre", "tres", "très",
+        "meme", "même", "autre", "autres", "sujet", "reunion", "réunion", "prochain", "prochaine",
+        "semaine", "mois", "besoin", "point", "points", "equipe", "équipe", "valider", "voir",
+        "relancer", "envoyer", "accord", "projet", "client", "clients", "fonds", "pacte",
+        "societe", "société", "chiffre", "annee", "année", "oui", "non", "merci", "bonjour",
+    ];
+    const EN_WORDS: &[&str] = &[
+        "the", "and", "with", "for", "that", "this", "have", "from", "will", "about", "what",
+        "when", "where", "which", "their", "there", "would", "could", "should", "into", "after",
+        "before", "between", "through", "during", "without", "because", "however", "also", "just",
+        "only", "more", "some", "other", "than", "then", "them", "they", "were", "been", "being",
+        "need", "needs", "next", "week", "month", "team", "meeting", "call", "follow", "send",
+        "check", "review", "update", "agreed", "decision", "action", "items", "steps", "thanks",
+    ];
+
+    let mut word_count = 0usize;
+    let mut fr_score: i32 = 0;
+    let mut en_score: i32 = 0;
+
+    for raw_token in text.split(|c: char| !c.is_alphabetic() && c != '\'' && c != '’') {
+        let token = raw_token.trim_matches(|c| c == '\'' || c == '’');
+        if token.is_empty() {
+            continue;
+        }
+        let lower = token.to_lowercase();
+        word_count += 1;
+
+        // French accented characters & elisions ("c'est", "l'équipe", "qu'on", "d'un", "n'est")
+        if lower.chars().any(|c| {
+            matches!(
+                c,
+                'é' | 'è' | 'ê' | 'ë' | 'à' | 'â' | 'ù' | 'û' | 'ç' | 'œ' | 'î' | 'ï' | 'ô'
+            )
+        }) {
+            fr_score += 2;
+        }
+        for prefix in ["l'", "l’", "d'", "d’", "qu'", "qu’", "c'", "c’", "n'", "n’", "j'", "j’", "s'", "s’"] {
+            if lower.starts_with(prefix) && lower.len() > prefix.len() + 1 {
+                fr_score += 3;
+            }
+        }
+        for suffix in ["'s", "’s", "'t", "’t", "'re", "’re", "'ve", "’ve", "'ll", "’ll"] {
+            if lower.ends_with(suffix) && lower.len() > suffix.len() + 1 {
+                en_score += 2;
+            }
+        }
+
+        let bare = lower
+            .split(['\'', '’'])
+            .next_back()
+            .unwrap_or(lower.as_str());
+        if FR_WORDS.contains(&bare) {
+            fr_score += 3;
+        }
+        if EN_WORDS.contains(&bare) {
+            en_score += 3;
+        }
+    }
+
+    if word_count < 3 || (fr_score == 0 && en_score == 0) || fr_score == en_score {
+        return None;
+    }
+    if fr_score > en_score {
+        Some("fr")
+    } else {
+        Some("en")
+    }
+}
+
+/// Resolves the summary output language for bilingual EN/FR calls:
+/// 1. Explicit per-note override (`"en"` or `"fr"`) if chosen via the 1-click FR/EN toggle.
+/// 2. Language of the user's live meeting notes (preferring live additions over pre-meeting template text).
+/// 3. Dominant language spoken across the call transcript when no live notes were taken.
+/// 4. Fallback to the global `ai_language` preference.
+pub fn resolve_summary_language(
+    override_lang: Option<&str>,
+    pre_memo: &str,
+    memo: &str,
+    segments: &[Segment],
+    fallback_ai_lang: &str,
+) -> Option<String> {
+    if let Some(code) = override_lang.map(str::trim) {
+        match code.to_ascii_lowercase().as_str() {
+            "fr" | "french" | "français" => return Some("fr".to_owned()),
+            "en" | "english" => return Some("en".to_owned()),
+            _ => {}
+        }
+    }
+
+    // Prefer lines newly typed during the meeting; fall back to full memo if non-empty.
+    let pre_lines: std::collections::HashSet<&str> = pre_memo
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let added_live: String = memo
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !pre_lines.contains(l))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    if let Some(detected) = detect_en_fr_language(&added_live)
+        .or_else(|| detect_en_fr_language(memo))
+    {
+        return Some(detected.to_owned());
+    }
+
+    let transcript_text: String = segments
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(detected) = detect_en_fr_language(&transcript_text) {
+        return Some(detected.to_owned());
+    }
+
+    let fallback = fallback_ai_lang.trim();
+    (!fallback.is_empty()).then(|| fallback.to_owned())
+}
+
+async fn load_session_summary_language_override(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+) -> Option<String> {
+    let key = summary_lang_setting_key(session);
+    let rows = runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT value_json FROM app_settings WHERE id = ? LIMIT 1".into(),
+                    vec![json!(key)],
+                )
+                .await
+                .map_err(failure)
+        })
+        .ok()?
+        .receive()
+        .await
+        .ok()?;
+    let raw = rows.first()?.get("value_json")?.as_str()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<String>(raw)
+        .ok()
+        .or_else(|| Some(raw.trim_matches('"').to_owned()))
+        .filter(|v| matches!(v.as_str(), "en" | "fr"))
+}
+
 pub fn resolver(runtime: RuntimeHandle) -> ContextResolver {
     Arc::new(move |session, purpose| {
         let runtime = runtime.clone();
@@ -255,7 +419,14 @@ async fn load_context_opt(
             .collect(),
         now_ms: None,
     };
-    let language = Some(settings.text("ai_language")).filter(|s| !s.is_empty());
+    let language_override = load_session_summary_language_override(runtime, &session).await;
+    let language = resolve_summary_language(
+        language_override.as_deref(),
+        &content.pre_memo,
+        &content.memo,
+        &transcript.segments,
+        &settings.text("ai_language"),
+    );
     let system = anlg_template_app::render(Template::ChatSystem(anlg_template_app::ChatSystem {
         language: language.clone(),
     }))
@@ -948,6 +1119,83 @@ mod tests {
         assert!(
             matches!(&parts[1], Part::Tool { name, call_id, .. } if name == "search_meetings" && call_id == "call")
         );
-        assert!(history_parts(r#"[{"type":"unknown-rich-part"}]"#).is_err());
+        assert_eq!(
+            history_parts(r#"[{"type":"unknown-rich-part"}]"#).is_err(),
+            true
+        );
+    }
+
+    #[test]
+    fn bilingual_summary_language_matches_live_notes_then_transcript_and_honors_override() {
+        let fr_segments = vec![Segment {
+            speaker: "Speaker 1".into(),
+            text: "Bonjour à tous, on va faire le point sur le budget et les prochaines étapes.".into(),
+            start_ms: Some(0),
+        }];
+        let en_segments = vec![Segment {
+            speaker: "Speaker 1".into(),
+            text: "Thanks everyone for joining the call today to review the quarterly roadmap.".into(),
+            start_ms: Some(0),
+        }];
+
+        // 1. French live notes on a mostly English call -> French summary
+        assert_eq!(
+            resolve_summary_language(
+                None,
+                "",
+                "- relancer l'équipe sur le pacte et valider le budget",
+                &en_segments,
+                "en",
+            )
+            .as_deref(),
+            Some("fr")
+        );
+
+        // 2. English live notes on a mostly French call -> English summary
+        assert_eq!(
+            resolve_summary_language(
+                None,
+                "",
+                "- follow up with the team about the budget and next steps",
+                &fr_segments,
+                "fr",
+            )
+            .as_deref(),
+            Some("en")
+        );
+
+        // 3. No live notes taken -> matches dominant language of call transcript
+        assert_eq!(
+            resolve_summary_language(None, "", "", &fr_segments, "en").as_deref(),
+            Some("fr")
+        );
+        assert_eq!(
+            resolve_summary_language(None, "", "", &en_segments, "fr").as_deref(),
+            Some("en")
+        );
+
+        // 4. Explicit 1-click FR/EN toggle override always wins
+        assert_eq!(
+            resolve_summary_language(
+                Some("en"),
+                "",
+                "- notes prises en français pendant la réunion",
+                &fr_segments,
+                "fr",
+            )
+            .as_deref(),
+            Some("en")
+        );
+        assert_eq!(
+            resolve_summary_language(
+                Some("fr"),
+                "",
+                "- live notes typed in English during the meeting",
+                &en_segments,
+                "en",
+            )
+            .as_deref(),
+            Some("fr")
+        );
     }
 }

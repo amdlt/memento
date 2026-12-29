@@ -8,6 +8,8 @@ pub use anlg_whisper_local_model::WhisperModel;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Eq, Hash, PartialEq)]
 pub enum GgufLlmModel {
+    Qwen2p5_3bQ4,
+    Qwen2p5_7bQ4,
     Llama3p2_3bQ4,
     Gemma3_4bQ4,
     #[serde(alias = "HyprLLM")]
@@ -17,6 +19,8 @@ pub enum GgufLlmModel {
 impl GgufLlmModel {
     pub fn file_name(&self) -> &str {
         match self {
+            GgufLlmModel::Qwen2p5_3bQ4 => "qwen2.5-3b-instruct-q4_k_m.gguf",
+            GgufLlmModel::Qwen2p5_7bQ4 => "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
             GgufLlmModel::Llama3p2_3bQ4 => "llm.gguf",
             GgufLlmModel::AnarlogLLM => "hypr-llm.gguf",
             GgufLlmModel::Gemma3_4bQ4 => "gemma-3-4b-it-Q4_K_M.gguf",
@@ -25,6 +29,12 @@ impl GgufLlmModel {
 
     pub fn model_url(&self) -> &str {
         match self {
+            GgufLlmModel::Qwen2p5_3bQ4 => {
+                "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
+            }
+            GgufLlmModel::Qwen2p5_7bQ4 => {
+                "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+            }
             GgufLlmModel::Llama3p2_3bQ4 => {
                 "https://models.anarlog.so/v0/lmstudio-community/Llama-3.2-3B-Instruct-GGUF/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf"
             }
@@ -39,22 +49,27 @@ impl GgufLlmModel {
 
     pub fn model_size(&self) -> u64 {
         match self {
+            GgufLlmModel::Qwen2p5_3bQ4 => 2104932768,
+            GgufLlmModel::Qwen2p5_7bQ4 => 4683074240,
             GgufLlmModel::Llama3p2_3bQ4 => 2019377440,
             GgufLlmModel::AnarlogLLM => 1107409056,
             GgufLlmModel::Gemma3_4bQ4 => 2489894016,
         }
     }
 
-    pub fn model_checksum(&self) -> u32 {
+    pub fn model_checksum(&self) -> Option<u32> {
         match self {
-            GgufLlmModel::Llama3p2_3bQ4 => 2831308098,
-            GgufLlmModel::AnarlogLLM => 4037351144,
-            GgufLlmModel::Gemma3_4bQ4 => 2760830291,
+            GgufLlmModel::Qwen2p5_3bQ4 | GgufLlmModel::Qwen2p5_7bQ4 => None,
+            GgufLlmModel::Llama3p2_3bQ4 => Some(2831308098),
+            GgufLlmModel::AnarlogLLM => Some(4037351144),
+            GgufLlmModel::Gemma3_4bQ4 => Some(2760830291),
         }
     }
 
     pub fn display_name(&self) -> &'static str {
         match self {
+            GgufLlmModel::Qwen2p5_3bQ4 => "Qwen 2.5 3B Q4 (EN/FR Fast)",
+            GgufLlmModel::Qwen2p5_7bQ4 => "Qwen 2.5 7B Q4 (EN/FR Best)",
             GgufLlmModel::Llama3p2_3bQ4 => "Llama 3.2 3B Q4",
             GgufLlmModel::AnarlogLLM => "Anarlog LLM",
             GgufLlmModel::Gemma3_4bQ4 => "Gemma 3 4B Q4",
@@ -122,6 +137,8 @@ impl LocalModel {
         ]);
 
         models.extend([
+            LocalModel::GgufLlm(GgufLlmModel::Qwen2p5_3bQ4),
+            LocalModel::GgufLlm(GgufLlmModel::Qwen2p5_7bQ4),
             LocalModel::GgufLlm(GgufLlmModel::Llama3p2_3bQ4),
             LocalModel::GgufLlm(GgufLlmModel::AnarlogLLM),
             LocalModel::GgufLlm(GgufLlmModel::Gemma3_4bQ4),
@@ -154,6 +171,8 @@ impl LocalModel {
             LocalModel::Am(AmModel::ParakeetV2) => "am-parakeet-v2",
             LocalModel::Am(AmModel::ParakeetV3) => "am-parakeet-v3",
             LocalModel::Am(AmModel::WhisperLargeV3) => "am-whisper-large-v3",
+            LocalModel::GgufLlm(GgufLlmModel::Qwen2p5_3bQ4) => "llm-qwen2-5-3b-q4",
+            LocalModel::GgufLlm(GgufLlmModel::Qwen2p5_7bQ4) => "llm-qwen2-5-7b-q4",
             LocalModel::GgufLlm(GgufLlmModel::Llama3p2_3bQ4) => "llm-llama3-2-3b-q4",
             LocalModel::GgufLlm(GgufLlmModel::AnarlogLLM) => "llm-hypr-llm",
             LocalModel::GgufLlm(GgufLlmModel::Gemma3_4bQ4) => "llm-gemma3-4b-q4",
@@ -213,7 +232,7 @@ impl DownloadableModel for GgufLlmModel {
     }
 
     fn download_checksum(&self) -> Option<u32> {
-        Some(self.model_checksum())
+        self.model_checksum()
     }
 
     fn download_destination(&self, models_base: &Path) -> PathBuf {

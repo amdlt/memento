@@ -115,6 +115,7 @@ private func decodeFloatSamples(from data: Data) throws -> [Float] {
   return samples
 }
 
+#if compiler(>=6.2)
 @available(macOS 26.0, *)
 private func makeTranscriber(locale: Locale) -> SpeechTranscriber {
   SpeechTranscriber(
@@ -823,6 +824,69 @@ private actor SpeechAnalyzerBridge {
     }
   }
 }
+#else
+private actor SpeechAnalyzerBridge {
+  static let shared = SpeechAnalyzerBridge()
+
+  func availabilityJSON() async -> String {
+    encodeJSON(AvailabilityPayload(status: "unsupported", reason: "unsupported_os"))
+  }
+
+  func supportedLocalesJSON() async -> String {
+    encodeJSON(LocalesPayload(locales: [], error: "unsupported_os"))
+  }
+
+  func preferredLocalesJSON() async -> String {
+    encodeJSON(LocalesPayload(locales: [], error: "unsupported_os"))
+  }
+
+  func installedLocalesJSON() async -> String {
+    encodeJSON(LocalesPayload(locales: [], error: "unsupported_os"))
+  }
+
+  func downloadStateJSON(locale _: String) async -> String {
+    encodeJSON(
+      DownloadStatePayload(
+        status: "unavailable",
+        currentFile: nil,
+        progressPercent: nil,
+        localPath: "",
+        error: "unsupported_os"))
+  }
+
+  func startDownload(locale _: String) async {}
+
+  func releaseLocale(_: String) async {}
+
+  func transcribeSamplesJSON(samplesData _: Data, locale _: String) async -> String {
+    encodeJSON(
+      FileTranscriptionPayload(
+        text: "", durationSeconds: 0, words: [], error: "unsupported_os"))
+  }
+
+  func transcribeFileJSON(audioPath _: String, locale _: String) async -> String {
+    encodeJSON(
+      FileTranscriptionPayload(
+        text: "", durationSeconds: 0, words: [], error: "unsupported_os"))
+  }
+
+  func startLiveJSON(locale _: String) async -> String {
+    encodeJSON(StatusPayload(running: false, error: "unsupported_os"))
+  }
+
+  func appendLiveJSON(source _: String, samplesData _: Data) async -> String {
+    encodeJSON(LiveAppendPayload(partials: [], error: "unsupported_os"))
+  }
+
+  func finalizeLiveJSON(source _: String) async -> String {
+    encodeJSON(LiveAppendPayload(partials: [], error: "unsupported_os"))
+  }
+
+  func stopLiveJSON() async -> String {
+    encodeJSON(StatusPayload(running: false, error: nil))
+  }
+}
+#endif
 
 @_cdecl("_apple_speech_availability")
 public func _appleSpeechAvailability() -> SRString {
