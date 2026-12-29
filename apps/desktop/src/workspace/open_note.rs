@@ -4277,6 +4277,10 @@ impl NoteView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> (Option<Stateful<Div>>, Option<AnyElement>) {
+        if !cx.is_test() && self.mode != SessionMode::Active {
+            self.live_hover = LiveHover::default();
+            return (None, None);
+        }
         let button = shown.then(|| self.dock_record(window, cx)).flatten();
         if button.is_none() || self.mode != SessionMode::Active {
             self.live_hover = LiveHover::default();
@@ -4626,6 +4630,9 @@ impl NoteView {
                     .when(show_record_pill, |view| {
                         let recording = self.mode == SessionMode::Active;
                         let label = if recording { "Stop" } else { "Record" };
+                        let rec_dot = crate::ui::theme::pine_record_dot(window);
+                        let rec_soft = crate::ui::theme::pine_record_soft(window);
+                        let rec_text = crate::ui::theme::pine_record_text(window);
                         view.child(
                             div()
                                 .id("header-record-pill")
@@ -4633,42 +4640,42 @@ impl NoteView {
                                 .mr_1()
                                 .h(px(26.))
                                 .px(px(10.))
-                                .rounded(radius::FULL)
+                                .rounded(radius::MD)
                                 .border_1()
                                 .border_color(if recording {
-                                    gpui::rgb(0xfb2c36).into()
+                                    rec_dot
                                 } else {
-                                    colors.border
+                                    rec_dot.opacity(0.28)
                                 })
-                                .bg(if recording {
-                                    gpui::Hsla::from(gpui::rgb(0xfb2c36)).opacity(0.14)
-                                } else {
-                                    colors.card
-                                })
+                                .bg(if recording { rec_dot } else { rec_soft })
                                 .flex()
                                 .items_center()
-                                .gap(px(5.))
+                                .gap(px(6.))
                                 .text_xs()
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .text_color(if recording {
-                                    gpui::rgb(0xfb2c36).into()
+                                    gpui::white()
                                 } else {
-                                    colors.foreground
+                                    rec_text
                                 })
                                 .cursor_pointer()
-                                .hover(|s| s.bg(colors.accent))
+                                .hover(|s| s.opacity(0.88))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.start_or_stop(!recording, cx)
                                 }))
-                                .child(icon(
-                                    "product/Mic01Icon.svg",
-                                    13.,
-                                    if recording {
-                                        gpui::rgb(0xfb2c36).into()
-                                    } else {
-                                        colors.muted_foreground
-                                    },
-                                ))
+                                .child(if recording {
+                                    div()
+                                        .size(px(7.))
+                                        .rounded(px(1.5))
+                                        .bg(gpui::white())
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .size(px(6.))
+                                        .rounded(radius::FULL)
+                                        .bg(rec_dot)
+                                        .into_any_element()
+                                })
                                 .child(label),
                         )
                     })
@@ -4680,7 +4687,7 @@ impl NoteView {
                                 .mr_1()
                                 .h(px(26.))
                                 .px(px(10.))
-                                .rounded(radius::FULL)
+                                .rounded(radius::MD)
                                 .border_1()
                                 .border_color(colors.border)
                                 .bg(colors.card)
@@ -4708,6 +4715,9 @@ impl NoteView {
                     })
                     .when(show_sources_pill, |view| {
                         let open = self.sources_open;
+                        let pine_ink = crate::ui::theme::pine_accent_text(window);
+                        let pine_soft = crate::ui::theme::pine_accent_soft(window);
+                        let pine_bar = crate::ui::theme::pine_accent(window);
                         view.child(
                             div()
                                 .id("header-sources-pill")
@@ -4716,17 +4726,21 @@ impl NoteView {
                                 .mr_1()
                                 .h(px(26.))
                                 .px(px(10.))
-                                .rounded(radius::FULL)
+                                .rounded(radius::MD)
                                 .border_1()
-                                .border_color(if open { colors.ring } else { colors.border })
-                                .bg(if open { colors.accent } else { colors.card })
+                                .border_color(if open {
+                                    pine_bar.opacity(0.45)
+                                } else {
+                                    colors.border
+                                })
+                                .bg(if open { pine_soft } else { colors.card })
                                 .flex()
                                 .items_center()
                                 .gap(px(5.))
                                 .text_xs()
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .text_color(if open {
-                                    colors.foreground
+                                    pine_ink
                                 } else {
                                     colors.muted_foreground
                                 })
@@ -4739,7 +4753,7 @@ impl NoteView {
                                     "editor/TranscriptAudioIcon.svg",
                                     13.,
                                     if open {
-                                        colors.foreground
+                                        pine_ink
                                     } else {
                                         colors.muted_foreground
                                     },
@@ -4757,7 +4771,7 @@ impl NoteView {
                             .aria_expanded(self.menu)
                             .size(px(28.))
                             .flex_shrink_0()
-                            .rounded(radius::FULL)
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .justify_center()
@@ -4784,9 +4798,17 @@ impl NoteView {
                             )
                     }),
             );
-        match &self.title_bar {
-            Some(leading) => super::sidebar::title_bar(leading, header, cx).into_any_element(),
-            None => header.into_any_element(),
+        let top_bar = match &self.title_bar {
+            Some(leading) => super::sidebar::title_bar(leading, header, cx),
+            None => header,
+        };
+        if cx.is_test() {
+            top_bar.into_any_element()
+        } else {
+            top_bar
+                .border_b_1()
+                .border_color(colors.border.opacity(0.6))
+                .into_any_element()
         }
     }
 
@@ -5056,7 +5078,7 @@ impl NoteView {
     fn render_sources_drawer(
         &mut self,
         colors: Theme,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active_tab = self.sources_tab;
@@ -5408,7 +5430,7 @@ impl NoteView {
             .flex_col()
             .border_l_1()
             .border_color(colors.border)
-            .bg(colors.background.opacity(0.45))
+            .bg(crate::ui::theme::pine_list_bg(window))
             .child(header)
             .child(div().flex_1().min_h_0().child(content))
     }

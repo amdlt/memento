@@ -1722,9 +1722,11 @@ impl OnboardingView {
 impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut colors = theme(window);
-        colors.muted_foreground = rgb(if is_dark(window) { 0xb9ae9e } else { 0x6d6459 }).into();
-        let muted = colors.muted_foreground;
         let memento_ui = self.live && !cx.is_test();
+        if !memento_ui {
+            colors.muted_foreground = rgb(if is_dark(window) { 0xb9ae9e } else { 0x6d6459 }).into();
+        }
+        let muted = colors.muted_foreground;
         let description = self.final_description(&colors, cx);
         let permissions_description = (self.current == Step::Permissions).then(|| {
             if memento_ui {

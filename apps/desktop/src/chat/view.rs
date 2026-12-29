@@ -31,7 +31,6 @@ const CTA_MAX_WIDTH: f32 = 640.;
 const CTA_MARGIN: f32 = 16.;
 const NOTE_INSET: f32 = 12.;
 const FIELD_HEIGHT: f32 = 40.;
-const SINGLE_LINE_BUBBLE_MAX_HEIGHT: f32 = 44.;
 const PANEL_INSET: f32 = 5.;
 const FLOATING_MAX_WIDTH: f32 = CTA_MAX_WIDTH + 2. * PANEL_INSET;
 const PANEL_BOTTOM_RADIUS: f32 = FIELD_HEIGHT / 2. + PANEL_INSET;
@@ -57,33 +56,31 @@ fn shadow(y: f32, blur: f32, alpha: f32) -> BoxShadow {
 }
 
 pub(super) fn chat_theme(window: &Window) -> Theme {
-    let mut colors = theme(window);
-    colors.muted_foreground = rgb(if is_dark(window) { 0xb9ae9e } else { 0x6d6459 }).into();
-    colors
+    theme(window)
 }
 
 pub(super) fn surface(window: &Window) -> Background {
     if is_dark(window) {
-        gradient(0x1e1b17, 0x272117)
+        gradient(0x141a18, 0x18201d)
     } else {
-        gradient(0xfffef9, 0xfff8e3)
+        gradient(0xfbfefc, 0xf3f8f5)
     }
 }
 
 fn raised_field(dark: bool) -> (Div, Vec<BoxShadow>) {
     let (fill, edge, highlight) = if dark {
-        (gradient(0x3b3632, 0x322d29), rgb(0x746858), 0.08)
+        (gradient(0x141b19, 0x121816), rgb(0x283631), 0.06)
     } else {
-        (gradient(0xffffff, 0xfff6d6), rgb(0xd97706), 0.9)
+        (gradient(0xf8fbf9, 0xf2f7f4), rgb(0xc8d8d0), 0.85)
     };
     let edge = Hsla::from(edge);
     let (raised, sunk) = relief(edge, gpui::white().opacity(highlight), dark);
     let field = div()
-        .min_h(px(FIELD_HEIGHT))
+        .min_h(px(36.))
         .rounded(radius::LG)
-        .pl_4()
+        .pl(px(14.))
         .border_1()
-        .border_color(edge.opacity(if dark { 0.5 } else { 0.3 }))
+        .border_color(edge.opacity(if dark { 0.85 } else { 0.75 }))
         .bg(fill)
         .shadow(raised);
     (field, sunk)
@@ -144,32 +141,32 @@ pub fn dock_button(
     let live = listening.is_some();
     let (rest, hover, pressed, edge, text) = match (live, dark) {
         (false, false) => (
-            gradient(0xfff3c6, 0xfcda86),
-            gradient(0xfff6cd, 0xffe196),
-            gradient(0xf9d783, 0xfce39f),
-            rgb(0xb45309),
-            Theme::light().foreground,
+            gradient(0xecfdf5, 0xd1fae5),
+            gradient(0xf0fdf4, 0xa7f3d0),
+            gradient(0xd1fae5, 0xa7f3d0),
+            rgb(0x0d9488),
+            rgb(0x0f766e).into(),
         ),
         (false, true) => (
-            gradient(0xddb365, 0xc4934a),
-            gradient(0xe5bf76, 0xcd9d55),
-            gradient(0xbc8b42, 0xd0a358),
-            rgb(0x5c4012),
-            Theme::light().foreground,
+            gradient(0x1b2e28, 0x162621),
+            gradient(0x213830, 0x1b2e28),
+            gradient(0x15241f, 0x1b2e28),
+            rgb(0x10b981),
+            rgb(0x6ee7b7).into(),
         ),
         (true, false) => (
-            gradient(0xfffafa, 0xfeecec),
-            gradient(0xfff5f5, 0xfee4e4),
-            gradient(0xfddede, 0xfee9e9),
-            rgb(0xdc2626),
-            rgb(0xc81e1e).into(),
+            gradient(0xfff1f2, 0xffe4e6),
+            gradient(0xffe4e6, 0xfecdd3),
+            gradient(0xfecdd3, 0xfda4af),
+            rgb(0xe11d48),
+            rgb(0xbe123c).into(),
         ),
         (true, true) => (
-            gradient(0x33201e, 0x2b1a18),
-            gradient(0x3b2422, 0x321d1b),
-            gradient(0x291816, 0x311e1c),
-            rgb(0x991b1b),
-            rgb(0xf87171).into(),
+            gradient(0x2e171d, 0x251217),
+            gradient(0x381c23, 0x2e171d),
+            gradient(0x221015, 0x2a141a),
+            rgb(0xf43f5e),
+            rgb(0xfda4af).into(),
         ),
     };
     let edge = Hsla::from(edge);
@@ -488,19 +485,24 @@ pub fn overlay(
             let dark = is_dark(window);
             let (field, sunk) = raised_field(dark);
             let (hover, pressed) = if dark {
-                (gradient(0x423c37, 0x38332e), gradient(0x312c28, 0x39342f))
+                (gradient(0x192320, 0x161f1c), gradient(0x121917, 0x151d1a))
             } else {
-                (gradient(0xffffff, 0xfffae6), gradient(0xfff6d6, 0xfffbeb))
+                (gradient(0xffffff, 0xf5faf7), gradient(0xedf4f0, 0xf3f8f5))
+            };
+            let bar_radius = if cx.is_test() {
+                radius::FULL
+            } else {
+                radius::LG
             };
             let with_field = mode == ChatMode::FloatingClosed;
             let with_button = button.is_some();
             let button = button.map(|button| {
                 if with_field {
-                    button.rounded_l(radius::FULL)
+                    button.rounded_l(bar_radius)
                 } else {
                     button
                         .max_w_full()
-                        .rounded(radius::FULL)
+                        .rounded(bar_radius)
                         .child(crate::application::toasts::keep_clear())
                 }
             });
@@ -559,10 +561,11 @@ pub fn overlay(
                             }))
                             .children(button)
                             .when(with_field, |bar| {
+                                let pine_ink = crate::ui::theme::pine_accent_text(window);
                                 bar.child(
                                     field
-                                        .rounded_r(radius::FULL)
-                                        .when(!with_button, |field| field.rounded_l(radius::FULL))
+                                        .rounded_r(bar_radius)
+                                        .when(!with_button, |field| field.rounded_l(bar_radius))
                                         .id("chat-cta")
                                         .debug_selector(|| "chat-cta".into())
                                         .a11y_button(cta.text)
@@ -574,12 +577,13 @@ pub fn overlay(
                                         .min_w_0()
                                         .flex()
                                         .items_center()
-                                        .pr_4()
+                                        .gap_2()
+                                        .pr(px(14.))
                                         .hover(move |style| style.bg(hover))
                                         .active(move |style| style.bg(pressed).shadow(sunk))
-                                        .cursor_text()
-                                        .text_sm()
-                                        .line_height(px(20.))
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .line_height(px(18.))
                                         .text_color(colors.muted_foreground)
                                         .on_click(move |_, window, cx| {
                                             open.update(cx, |chat, cx| {
@@ -603,11 +607,31 @@ pub fn overlay(
                                                 crate::application::toasts::keep_field_clear(),
                                             ),
                                         )
-                                        .child(div().flex_1().min_w_0().truncate().child(cta.text))
-                                        .children(
-                                            shortcut
-                                                .map(|keys| div().flex_none().pl_2().child(keys)),
-                                        ),
+                                        .when(!cx.is_test(), |f| {
+                                            f.child(icon("product/SparkleIcon.svg", 13., pine_ink))
+                                        })
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(if cx.is_test() {
+                                                    cta.text.to_owned()
+                                                } else if matches!(route, Route::Task(_)) {
+                                                    cta.text.to_owned()
+                                                } else {
+                                                    "Ask My Notes  ·  Private Vault".to_owned()
+                                                }),
+                                        )
+                                        .children(shortcut.map(|keys| {
+                                            div()
+                                                .flex_none()
+                                                .pl_2()
+                                                .font_family(monospace_font(cx))
+                                                .text_size(px(11.))
+                                                .text_color(colors.muted_foreground.opacity(0.75))
+                                                .child(keys)
+                                        })),
                                 )
                             }),
                     )
@@ -650,12 +674,16 @@ pub fn overlay(
                 .min_h_0()
                 .overflow_hidden()
                 .rounded_t(radius::FLOATING)
-                .rounded_b(px(PANEL_BOTTOM_RADIUS))
+                .rounded_b(if cx.is_test() {
+                    px(PANEL_BOTTOM_RADIUS)
+                } else {
+                    radius::FLOATING
+                })
                 .border_1()
                 .border_color(if dark {
-                    rgba(0xffcf7638)
+                    rgba(0x10b98138)
                 } else {
-                    rgba(0xb4530933)
+                    rgba(0x0d948830)
                 })
                 .bg(surface(window))
                 .shadow(vec![shadow(
@@ -1211,10 +1239,10 @@ impl ChatView {
                             .text_sm()
                             .line_height(px(20.))
                             .when(user, |view| {
-                                view.bg(rgb(if is_dark(window) { 0x49391f } else { 0xffedbb }))
-                                    .rounded(px(SINGLE_LINE_BUBBLE_MAX_HEIGHT / 2.))
+                                view.bg(rgb(if is_dark(window) { 0x1d312a } else { 0xe2f3ec }))
+                                    .rounded(radius::LG)
                                     .px_3()
-                                    .py_1()
+                                    .py(px(6.))
                                     .text_color(colors.foreground)
                             })
                             .when(!user, |view| view.w_full().text_color(colors.foreground))

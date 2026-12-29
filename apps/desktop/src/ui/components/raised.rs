@@ -25,10 +25,10 @@ pub fn raised_shadow(colors: Theme) -> Vec<BoxShadow> {
 
 pub fn raised_fill(colors: Theme, hovered: bool) -> Background {
     let (top, bottom) = match (colors.background.l < 0.5, hovered) {
-        (false, false) => (0xffffff, 0xfcf4e2),
-        (false, true) => (0xfffdf7, 0xfaefd6),
-        (true, false) => (0x46413b, 0x3a332a),
-        (true, true) => (0x4e4840, 0x433a2f),
+        (false, false) => (0xffffff, 0xf3f7f5),
+        (false, true) => (0xffffff, 0xeaf1ee),
+        (true, false) => (0x222b28, 0x1b2320),
+        (true, true) => (0x28332f, 0x202926),
     };
     linear_gradient(
         180.,

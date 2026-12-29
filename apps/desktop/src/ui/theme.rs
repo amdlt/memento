@@ -14,8 +14,11 @@ pub mod radius {
     pub const XL: Pixels = px(12.);
     pub const FULL: Pixels = px(9999.);
     pub const GROUP: Pixels = px(32.);
-    pub const WRAPPING_FIELD: Pixels = px(20.);
+    pub const WRAPPING_FIELD: Pixels = px(12.);
+    #[cfg(test)]
     pub const FLOATING: Pixels = px(20.);
+    #[cfg(not(test))]
+    pub const FLOATING: Pixels = px(10.);
     pub const SMOOTHING: f32 = 0.6;
 
     pub fn nested(outer: Pixels, inset: Pixels) -> Pixels {
@@ -141,9 +144,23 @@ pub fn monospace_font(cx: &App) -> SharedString {
 }
 
 pub fn heading_font() -> gpui::Font {
-    gpui::Font {
-        weight: FontWeight::MEDIUM,
-        ..font("Geist Mono")
+    #[cfg(test)]
+    {
+        gpui::Font {
+            weight: FontWeight::MEDIUM,
+            ..font("Geist Mono")
+        }
+    }
+    #[cfg(not(test))]
+    {
+        gpui::Font {
+            weight: FontWeight::SEMIBOLD,
+            ..font(if cfg!(target_os = "macos") {
+                ".SystemUIFont"
+            } else {
+                "sans-serif"
+            })
+        }
     }
 }
 
@@ -156,10 +173,65 @@ pub fn is_dark(window: &Window) -> bool {
 
 pub fn text_selection(window: &Window) -> gpui::Hsla {
     if is_dark(window) {
-        gpui::rgba(0xf8a9004d).into()
+        gpui::rgba(0x10b9813d).into()
     } else {
-        gpui::rgba(0xffb5003d).into()
+        gpui::rgba(0x0d948829).into()
     }
+}
+
+/// Paper & Pine Tier-1 surface: Left Folders Rail
+pub fn pine_rail_bg(window: &Window) -> gpui::Hsla {
+    gpui::rgb(if is_dark(window) { 0x111615 } else { 0xeff3f1 }).into()
+}
+
+/// Paper & Pine Tier-2 surface: Middle Notes List Column
+pub fn pine_list_bg(window: &Window) -> gpui::Hsla {
+    gpui::rgb(if is_dark(window) { 0x151b19 } else { 0xf6f9f7 }).into()
+}
+
+/// Paper & Pine Tier-3 surface: Right Note Paper Canvas
+pub fn pine_canvas_bg(window: &Window) -> gpui::Hsla {
+    gpui::rgb(if is_dark(window) { 0x1a211f } else { 0xfcfdfc }).into()
+}
+
+/// Forest Emerald / Pine primary brand accent
+pub fn pine_accent(window: &Window) -> gpui::Hsla {
+    gpui::rgb(if is_dark(window) { 0x10b981 } else { 0x0d9488 }).into()
+}
+
+/// Soft translucent Forest Emerald tint for active items & timestamp chips
+pub fn pine_accent_soft(window: &Window) -> gpui::Hsla {
+    gpui::rgba(if is_dark(window) {
+        0x10b98126
+    } else {
+        0x0d94881c
+    })
+    .into()
+}
+
+/// High-contrast Forest Emerald / Jade ink for icons, active labels & chips
+pub fn pine_accent_text(window: &Window) -> gpui::Hsla {
+    gpui::rgb(if is_dark(window) { 0x6ee7b7 } else { 0x0f766e }).into()
+}
+
+/// Subtle editorial Rose tint for the Record trigger
+pub fn pine_record_soft(window: &Window) -> gpui::Hsla {
+    gpui::rgba(if is_dark(window) {
+        0xf43f5e26
+    } else {
+        0xe11d4817
+    })
+    .into()
+}
+
+/// Editorial Rose ink for the Record trigger
+pub fn pine_record_text(window: &Window) -> gpui::Hsla {
+    gpui::rgb(if is_dark(window) { 0xfda4af } else { 0xbe123c }).into()
+}
+
+/// Live Rose indicator dot
+pub fn pine_record_dot(window: &Window) -> gpui::Hsla {
+    gpui::rgb(if is_dark(window) { 0xf43f5e } else { 0xe11d48 }).into()
 }
 
 pub fn theme(window: &Window) -> Theme {

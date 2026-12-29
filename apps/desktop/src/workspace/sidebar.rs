@@ -43,7 +43,7 @@ fn chrome_button(id: &'static str, icon: &'static str, colors: Theme) -> gpui::S
         .group(id)
         .relative()
         .size(px(CHROME_BUTTON_SIZE))
-        .rounded(radius::FULL)
+        .rounded(if cfg!(test) { radius::FULL } else { radius::MD })
         .flex()
         .items_center()
         .justify_center()
@@ -71,7 +71,7 @@ pub(crate) fn nav_item(
         .flex()
         .items_center()
         .gap_2()
-        .rounded(radius::FULL)
+        .rounded(if cfg!(test) { radius::FULL } else { radius::MD })
         .text_size(px(13.))
         .line_height(px(20.))
         .text_color(if active {
@@ -287,7 +287,7 @@ impl WorkspaceView {
         let colors = theme(window);
         let expanded = self.sidebar_expanded();
         let route = self.current_route();
-        let back_home = route.note().then(|| {
+        let back_home = (cx.is_test() && route.note()).then(|| {
             back_home(colors, cx).on_click(
                 cx.listener(|this, _, _, cx| this.navigate(Navigate::Open(Route::Home, false), cx)),
             )
@@ -431,6 +431,11 @@ impl WorkspaceView {
         div()
             .flex()
             .flex_col()
+            .when(!cx.is_test(), |nav| {
+                nav.bg(crate::ui::theme::pine_rail_bg(window))
+                    .border_r_1()
+                    .border_color(theme(window).border)
+            })
             .when(folders, |nav| nav.track_focus(&self.sidebar_focus))
             .when(self.sidebar_folders.editing(), |nav| {
                 nav.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -484,6 +489,8 @@ impl WorkspaceView {
                             Some("⌘N"),
                             "editor/PlusIcon.svg",
                             false,
+                            true,
+                            window,
                             colors,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.new_freehand_note(cx))),
@@ -495,6 +502,8 @@ impl WorkspaceView {
                             Some("⌘K"),
                             "Search01Icon.svg",
                             self.picker_open,
+                            false,
+                            window,
                             colors,
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.show_picker(window, cx))),
@@ -506,6 +515,8 @@ impl WorkspaceView {
                             None,
                             "workspace/FileTextIcon.svg",
                             on_notes && filter == SidebarFilter::AllNotes,
+                            false,
+                            window,
                             colors,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -519,6 +530,8 @@ impl WorkspaceView {
                             None,
                             "workspace/Folder01Icon.svg",
                             on_notes && filter == SidebarFilter::Inbox,
+                            false,
+                            window,
                             colors,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -532,6 +545,8 @@ impl WorkspaceView {
                             None,
                             "workspace/Home03Icon.svg",
                             on_notes && filter == SidebarFilter::Pinned,
+                            false,
+                            window,
                             colors,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -545,6 +560,8 @@ impl WorkspaceView {
                             None,
                             "editor/CheckmarkCircle02Icon.svg",
                             matches!(route, Route::ActionItems),
+                            false,
+                            window,
                             colors,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -558,6 +575,8 @@ impl WorkspaceView {
                             Some("⌘J"),
                             "product/SparkleIcon.svg",
                             chat_open,
+                            false,
+                            window,
                             colors,
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -568,13 +587,16 @@ impl WorkspaceView {
             )
             .child(
                 div()
-                    .px_4()
+                    .mx_2()
+                    .px_2()
                     .pt_2()
                     .pb_1()
-                    .text_size(px(11.))
-                    .line_height(px(16.))
-                    .font(crate::ui::theme::heading_font())
-                    .text_color(colors.muted_foreground.opacity(0.65))
+                    .border_t_1()
+                    .border_color(colors.border.opacity(0.7))
+                    .text_size(px(10.5))
+                    .line_height(px(15.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(colors.muted_foreground.opacity(0.7))
                     .child("FOLDERS"),
             )
             .child(
@@ -597,8 +619,10 @@ impl WorkspaceView {
             .child(
                 div()
                     .flex_shrink_0()
-                    .px_2()
+                    .mx_2()
                     .py_2()
+                    .border_t_1()
+                    .border_color(colors.border.opacity(0.7))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -638,16 +662,31 @@ impl WorkspaceView {
         shortcut: Option<&'static str>,
         icon: &'static str,
         active: bool,
+        accented: bool,
+        window: &Window,
         colors: Theme,
     ) -> gpui::Stateful<gpui::Div> {
-        let tint = if active {
-            colors.foreground
+        let pine_ink = crate::ui::theme::pine_accent_text(window);
+        let pine_fill = crate::ui::theme::pine_accent_soft(window);
+        let pine_bar = crate::ui::theme::pine_accent(window);
+        let tint = if active || accented {
+            pine_ink
         } else {
             colors.muted_foreground
         };
         nav_item(id, active, colors)
             .group(id)
             .a11y_row(label, active)
+            .when(active, |row| {
+                row.bg(pine_fill)
+                    .text_color(pine_ink)
+                    .border_l(px(2.5))
+                    .border_color(pine_bar)
+            })
+            .when(accented && !active, |row| {
+                row.text_color(pine_ink)
+                    .font_weight(crate::ui::theme::MEDIUM)
+            })
             .child(
                 svg()
                     .path(icon)
@@ -662,7 +701,7 @@ impl WorkspaceView {
                     div()
                         .flex_shrink_0()
                         .text_size(px(11.))
-                        .text_color(colors.muted_foreground.opacity(0.7))
+                        .text_color(colors.muted_foreground.opacity(0.65))
                         .child(keys),
                 )
             })

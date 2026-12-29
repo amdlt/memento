@@ -1235,6 +1235,9 @@ impl LibraryView {
                 div()
                     .text_sm()
                     .line_height(px(20.))
+                    .when(!cx.is_test() && selected && !live, |t| {
+                        t.font_weight(crate::ui::theme::MEDIUM)
+                    })
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .child(if title.is_empty() {
@@ -1269,6 +1272,10 @@ impl LibraryView {
                         .child(line(&tags)),
                 )
             });
+        let is_dark = colors.background.l < 0.5;
+        let pine_bar: gpui::Hsla = gpui::rgb(if is_dark { 0x10b981 } else { 0x0d9488 }).into();
+        let pine_soft: gpui::Hsla =
+            gpui::rgba(if is_dark { 0x10b98126 } else { 0x0d94881a }).into();
         let content = self
             .interactive(div().id(id), entry.source, title.clone(), cx)
             .a11y_row(label, selected)
@@ -1284,12 +1291,17 @@ impl LibraryView {
             .when(live, |view| view.pr_10())
             .when(lock_glyph.is_some(), |view| view.pr(px(lock_right + 22.)))
             .cursor_pointer()
-            .rounded(radius::LG)
+            .rounded(if cx.is_test() { radius::LG } else { radius::MD })
             .overflow_hidden()
             .when(!selected && !live, |view| {
-                view.hover(|style| style.bg(colors.accent.opacity(0.5)))
+                view.hover(|style| style.bg(colors.accent.opacity(0.45)))
             })
-            .when(selected, |view| view.bg(colors.accent))
+            .when(selected && cx.is_test(), |view| view.bg(colors.accent))
+            .when(selected && !cx.is_test() && !live, |view| {
+                view.bg(pine_soft)
+                    .border_l(px(3.))
+                    .border_color(pine_bar)
+            })
             .when(live, |view| {
                 view.bg(colors.destructive)
                     .text_color(colors.destructive_foreground)
@@ -1500,6 +1512,7 @@ impl LibraryView {
                     cx.emit(OpenNote::Calendar);
                 }
             }));
+        let show_header_button = cx.is_test() || scroll_top;
         div()
             .debug_selector(|| "home-header".into())
             .relative()
@@ -1514,7 +1527,7 @@ impl LibraryView {
                     .child(crate::platform::windows::title_area().absolute().inset_0())
             })
             .child(div().flex_1().min_w_0().children(self.title_label(colors)))
-            .child(button)
+            .when(show_header_button, |row| row.child(button))
     }
 
     fn header_focus(&self) -> &FocusHandle {

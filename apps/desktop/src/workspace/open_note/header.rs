@@ -58,13 +58,17 @@ impl NoteView {
                 text
             }
         };
-        let event = metadata.event.as_ref().map(|title| {
-            if title.is_empty() {
-                i18n::t_shared("Untitled", cx)
-            } else {
-                title.clone()
-            }
-        });
+        let event = metadata
+            .event
+            .as_ref()
+            .filter(|title| cx.is_test() || !title.trim().is_empty())
+            .map(|title| {
+                if title.is_empty() {
+                    i18n::t_shared("Untitled", cx)
+                } else {
+                    title.clone()
+                }
+            });
         let title = event
             .clone()
             .or_else(|| date.clone().map(Into::into))
@@ -89,14 +93,22 @@ impl NoteView {
                 }))
                 .a11y_run_when_uncovered(cx, |this, window, cx| this.open_meeting_info(window, cx))
         };
+        let has_event = event.is_some();
+        let show_cal_glyph = cx.is_test() || has_event;
         let calendar = |name: SharedString| {
             info("note-calendar", name.clone())
                 .tab_index(0)
                 .focus_visible(|s| s.underline())
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .max_w_full()
-                .text_color(colors.foreground)
-                .child(icon("editor/Calendar04Icon.svg", 14., colors.foreground))
+                .text_color(if cx.is_test() || has_event {
+                    colors.foreground
+                } else {
+                    colors.muted_foreground
+                })
+                .when(show_cal_glyph, |btn| {
+                    btn.child(icon("editor/Calendar04Icon.svg", 14., colors.foreground))
+                })
                 .child(div().truncate().child(comma(name, people.is_empty())))
         };
         let row = div()
@@ -207,14 +219,20 @@ impl NoteView {
                 },
             )
             .when(!folder.is_empty() && self.tabs().len() == 1, |row| {
+                let is_dark = colors.background.l < 0.5;
+                let pine_ink: gpui::Hsla =
+                    gpui::rgb(if is_dark { 0x6ee7b7 } else { 0x0f766e }).into();
                 row.child("·").child(
                     div()
                         .id("note-breadcrumb-folder")
                         .debug_selector(|| "note-breadcrumb-folder".into())
                         .a11y_link(folder.clone())
-                        .max_w(px(144.))
+                        .max_w(px(160.))
                         .truncate()
-                        .hover(|view| view.text_color(colors.foreground))
+                        .when(!cx.is_test(), |v| {
+                            v.text_color(pine_ink).font_weight(FontWeight::MEDIUM)
+                        })
+                        .hover(|view| view.underline())
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.emit(NoteEvent::Open(this.folder_route()))

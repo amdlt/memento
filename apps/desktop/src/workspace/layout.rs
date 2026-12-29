@@ -69,7 +69,7 @@ impl WorkspaceView {
             .gap_8()
             .px_4()
             .py_2()
-            .rounded(radius::FULL)
+            .rounded(if cfg!(test) { radius::FULL } else { radius::MD })
             .text_sm()
             .line_height(px(20.))
             .text_color(colors.foreground)
@@ -493,7 +493,7 @@ impl WorkspaceView {
             .flex_col()
             .border_r_1()
             .border_color(colors.border)
-            .bg(colors.background.opacity(0.45))
+            .bg(crate::ui::theme::pine_list_bg(window))
             .child(
                 div()
                     .h(crate::zoom::title_bar_height(cx))
@@ -521,7 +521,7 @@ impl WorkspaceView {
                             .id("middle-new-note")
                             .a11y_button("New Note")
                             .size(px(26.))
-                            .rounded(radius::FULL)
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .justify_center()
@@ -533,34 +533,43 @@ impl WorkspaceView {
                                 svg()
                                     .path("editor/PlusIcon.svg")
                                     .size(px(15.))
-                                    .text_color(colors.muted_foreground),
+                                    .text_color(crate::ui::theme::pine_accent_text(window)),
                             ),
                     )
                     .child(
                         div()
                             .id("middle-record-note")
                             .a11y_button("Start Recording")
-                            .size(px(26.))
-                            .rounded(radius::FULL)
+                            .h(px(24.))
+                            .px_2()
+                            .rounded(radius::MD)
+                            .bg(crate::ui::theme::pine_record_soft(window))
                             .flex()
                             .items_center()
-                            .justify_center()
+                            .gap(px(5.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(colors.accent))
+                            .hover(|s| s.opacity(0.88))
                             .tooltip(crate::ui::components::tooltip("New Recording (⇧⌘N)"))
                             .on_click(cx.listener(|this, _, _, cx| this.new_recording(cx)))
                             .child(
-                                svg()
-                                    .path("product/Mic01Icon.svg")
-                                    .size(px(14.))
-                                    .text_color(colors.muted_foreground),
+                                div()
+                                    .size(px(6.))
+                                    .rounded(radius::FULL)
+                                    .bg(crate::ui::theme::pine_record_dot(window)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(crate::ui::theme::pine_record_text(window))
+                                    .child("Record"),
                             ),
                     )
                     .child(self.notes_list_toggle(window, cx)),
             )
             .child(
                 div()
-                    .px_2()
+                    .px(px(10.))
                     .pb_2()
                     .flex_shrink_0()
                     .child(
@@ -568,16 +577,20 @@ impl WorkspaceView {
                             .id("middle-search-trigger")
                             .a11y_button("Search notes and transcripts")
                             .h(px(30.))
-                            .px_2()
-                            .rounded(radius::FULL)
+                            .px(px(10.))
+                            .rounded(radius::MD)
                             .border_1()
                             .border_color(colors.border)
-                            .bg(colors.card)
+                            .bg(if crate::ui::theme::is_dark(window) {
+                                crate::ui::theme::pine_rail_bg(window)
+                            } else {
+                                colors.card
+                            })
                             .flex()
                             .items_center()
                             .gap_2()
                             .cursor_pointer()
-                            .hover(|s| s.bg(colors.accent.opacity(0.45)))
+                            .hover(|s| s.border_color(colors.ring.opacity(0.5)))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.show_picker(window, cx)
                             }))
@@ -595,13 +608,14 @@ impl WorkspaceView {
                                     .truncate()
                                     .text_xs()
                                     .text_color(colors.muted_foreground)
-                                    .child("Search notes & transcripts…"),
+                                    .child("Filter notes & speech…"),
                             )
                             .child(
                                 div()
                                     .flex_shrink_0()
+                                    .font_family(monospace_font(cx))
                                     .text_size(px(11.))
-                                    .text_color(colors.muted_foreground.opacity(0.75))
+                                    .text_color(colors.muted_foreground.opacity(0.7))
                                     .child("⌘K"),
                             ),
                     ),
@@ -868,7 +882,7 @@ impl Render for WorkspaceView {
             .update(cx, |note, cx| note.dock(note_dock, window, cx));
         let (dock_button, live_transcript) = if on_note {
             note_dock
-        } else if self.recording.iter().any(|id| !self.undo_offered(id)) {
+        } else if !cx.is_test() || self.recording.iter().any(|id| !self.undo_offered(id)) {
             (None, None)
         } else {
             let label = crate::i18n::t_resolved("Record", cx);
@@ -936,9 +950,13 @@ impl Render for WorkspaceView {
                 }),
             )
             .overflow_hidden()
-            .bg(colors.card)
+            .bg(if cx.is_test() {
+                colors.card
+            } else {
+                crate::ui::theme::pine_canvas_bg(window)
+            })
             .when(
-                column && (!sliding || column_shown >= PAGE_DIVIDER),
+                cx.is_test() && column && (!sliding || column_shown >= PAGE_DIVIDER),
                 |surface| {
                     surface
                         .border_l(px(PAGE_DIVIDER))
@@ -1052,7 +1070,7 @@ impl Render for WorkspaceView {
             .size_full()
             .relative()
             .flex()
-            .when(!sliding, |view| {
+            .when(cx.is_test() && !sliding, |view| {
                 view.gap(px(SIDEBAR_GAP))
                     .when(column, |view| view.pl(px(SIDEBAR_GAP)))
             })

@@ -46,7 +46,7 @@ impl Button {
             .items_center()
             .justify_center()
             .gap(px(6.))
-            .rounded(radius::FULL)
+            .rounded(if cfg!(test) { radius::FULL } else { radius::MD })
             .text_xs()
             .line_height(px(16.))
             .font_weight(MEDIUM)

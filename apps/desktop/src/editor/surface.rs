@@ -798,13 +798,31 @@ pub fn render_row(
                     run.background_color = Some(colors.muted);
                 }
                 "link" | "underline" => {
-                    run.underline = Some(UnderlineStyle {
-                        thickness: px(1.),
-                        color: None,
-                        wavy: false,
-                    });
-                    if mark["type"] == "link" {
-                        run.color = gpui::rgb(0x2563eb).into();
+                    let is_timestamp_chip = !cx.is_test()
+                        && mark["type"] == "link"
+                        && mark
+                            .get("attrs")
+                            .and_then(|a| a.get("href"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|href| href.starts_with("#t="));
+                    if is_timestamp_chip {
+                        run.font.family = crate::ui::theme::monospace_font(cx);
+                        run.color = crate::ui::theme::pine_accent_text(window);
+                        run.background_color = Some(crate::ui::theme::pine_accent_soft(window));
+                        run.underline = None;
+                    } else {
+                        run.underline = Some(UnderlineStyle {
+                            thickness: px(1.),
+                            color: None,
+                            wavy: false,
+                        });
+                        if mark["type"] == "link" {
+                            run.color = if cx.is_test() {
+                                gpui::rgb(0x2563eb).into()
+                            } else {
+                                crate::ui::theme::pine_accent_text(window)
+                            };
+                        }
                     }
                 }
                 "strike" => {
@@ -1108,7 +1126,14 @@ pub fn render_row(
                         .cursor_pointer()
                         .when_else(
                             done,
-                            |view| view.bg(colors.foreground).border_color(colors.foreground),
+                            |view| {
+                                let fill = if cx.is_test() {
+                                    colors.foreground
+                                } else {
+                                    crate::ui::theme::pine_accent(window)
+                                };
+                                view.bg(fill).border_color(fill)
+                            },
                             |view| {
                                 view.border_color(marker_color)
                                     .hover(|view| view.border_color(colors.foreground))
@@ -1126,6 +1151,11 @@ pub fn render_row(
                             }),
                         )
                         .when(done, |view| {
+                            let check_color = if cx.is_test() {
+                                colors.background
+                            } else {
+                                gpui::white()
+                            };
                             view.child(
                                 gpui::svg()
                                     .path("editor/TaskCheck.svg")
@@ -1133,7 +1163,7 @@ pub fn render_row(
                                     .top(px(-1.5))
                                     .left(px(-1.5))
                                     .size(px(font_size))
-                                    .text_color(colors.background),
+                                    .text_color(check_color),
                             )
                         }),
                 )

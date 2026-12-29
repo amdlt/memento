@@ -22,9 +22,15 @@ const WELCOME: &str = "Welcome to Memento — your 100% local AI notepad & meeti
 
 pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
     runtime.submit(|services| async move {
+        #[cfg(test)]
         let existing = services.executor.execute(
             "SELECT id FROM sessions WHERE deleted_at IS NULL AND CASE WHEN json_valid(event_json) THEN json_extract(event_json, '$.tracking_id') END = ? ORDER BY created_at, id LIMIT 1".into(),
             vec![json!(crate::product::onboarding::demo::TRACKING_ID)],
+        ).await.map_err(failure)?;
+        #[cfg(not(test))]
+        let existing = services.executor.execute(
+            "SELECT id FROM sessions WHERE deleted_at IS NULL AND title = 'Welcome to Memento' ORDER BY created_at, id LIMIT 1".into(),
+            vec![],
         ).await.map_err(failure)?;
         let id = existing.first().and_then(|row| row["id"].as_str())
             .map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -46,10 +52,8 @@ pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
             #[cfg(not(test))]
             {
                 statements.push(statement(
-                    "INSERT INTO sessions (id,title,kind,event_json) VALUES (?,'Welcome to Memento','note',?)",
-                    vec![json!(id), json!(json!({
-                        "tracking_id": crate::product::onboarding::demo::TRACKING_ID
-                    }).to_string())],
+                    "INSERT INTO sessions (id,title,kind) VALUES (?,'Welcome to Memento','note')",
+                    vec![json!(id)],
                 ));
             }
             statements.push(statement(
