@@ -101,7 +101,14 @@ pub(crate) fn shortcut_hint(action: &dyn gpui::Action, window: &Window) -> Optio
 
 gpui::actions!(
     workspace,
-    [OpenPicker, ToggleChat, ToggleSidebar, GoBack, GoForward,]
+    [
+        OpenPicker,
+        ToggleChat,
+        ToggleSidebar,
+        ToggleNotesList,
+        GoBack,
+        GoForward,
+    ]
 );
 
 #[derive(Clone)]
@@ -156,6 +163,7 @@ pub struct WorkspaceView {
     pub(super) navigation: Navigation,
     pub(super) home_sidebar: bool,
     pub(super) page_sidebar: bool,
+    pub(super) notes_list_sidebar: bool,
     pub(super) page_width: super::page_width::PageWidth,
     pub(super) query: LibraryQuery,
     pub(super) page: Option<Arc<LibraryPage>>,
@@ -723,6 +731,7 @@ impl WorkspaceView {
             navigation,
             home_sidebar: !cx.is_test(),
             page_sidebar: !cx.is_test(),
+            notes_list_sidebar: !cx.is_test(),
             page_width: Default::default(),
             query: startup_query(),
             page: first_page,
@@ -2446,7 +2455,7 @@ pub(super) mod tests {
     #[gpui::test]
     fn each_workspace_shortcut_runs_its_action(cx: &mut gpui::TestAppContext) {
         type Ran = fn(&WorkspaceView, bool, &App) -> bool;
-        let rows: [(&str, Ran); 8] = [
+        let rows: [(&str, Ran); 9] = [
             ("secondary-n", |workspace, started, _| {
                 !started && matches!(workspace.current_route(), Route::Session(_))
             }),
@@ -2462,6 +2471,9 @@ pub(super) mod tests {
             }),
             ("secondary-\\", |workspace, _, _| {
                 workspace.sidebar_expanded()
+            }),
+            ("alt-secondary-\\", |workspace, _, _| {
+                workspace.notes_list_expanded()
             }),
             ("secondary-[", |workspace, _, _| {
                 workspace.current_route() == Route::settings("app")

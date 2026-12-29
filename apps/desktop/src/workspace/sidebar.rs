@@ -113,6 +113,15 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    pub fn notes_list_expanded(&self) -> bool {
+        self.notes_list_sidebar
+    }
+
+    pub fn toggle_notes_list(&mut self, cx: &mut Context<Self>) {
+        self.notes_list_sidebar = !self.notes_list_sidebar;
+        cx.notify();
+    }
+
     pub(super) fn editing_folder(&self, cx: &App) -> bool {
         self.sidebar_folders.editing()
             || (self.folders.read(cx).creating()
@@ -283,7 +292,7 @@ impl WorkspaceView {
                 cx.listener(|this, _, _, cx| this.navigate(Navigate::Open(Route::Home, false), cx)),
             )
         });
-        let toggle = (!route.custom_sidebar() && (expanded || !route.note()))
+        let toggle = (!route.custom_sidebar() && (expanded || !route.note() || !cx.is_test()))
             .then(|| self.sidebar_toggle(window, cx));
         let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
         div()
@@ -316,16 +325,33 @@ impl WorkspaceView {
     }
 
     fn sidebar_toggle(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let (id, label) = if self.sidebar_expanded() {
-            ("hide-sidebar", "Hide sidebar")
+        let (id, label, tip) = if self.sidebar_expanded() {
+            ("hide-sidebar", "Hide sidebar", "Hide Folders (⌘\\)")
         } else {
-            ("show-sidebar", "Show sidebar")
+            ("show-sidebar", "Show sidebar", "Show Folders (⌘\\)")
         };
         let label = crate::i18n::t_resolved(label, cx);
         chrome_button(id, "workspace/SidebarLeftIcon.svg", theme(window))
             .a11y_button(label.text)
             .a11y_language(label.locale)
+            .tooltip(crate::ui::components::tooltip(tip))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+    }
+
+    pub(super) fn notes_list_toggle(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (id, tip) = if self.notes_list_expanded() {
+            ("hide-notes-list", "Hide Notes List (⌥⌘\\)")
+        } else {
+            ("show-notes-list", "Show Notes List (⌥⌘\\)")
+        };
+        chrome_button(id, "workspace/NotesListColumnIcon.svg", theme(window))
+            .a11y_button(tip)
+            .tooltip(crate::ui::components::tooltip(tip))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_notes_list(cx)))
     }
 
     pub(crate) fn has_toolbar(&self) -> bool {
@@ -728,22 +754,48 @@ pub(super) struct TitleBarLeading(pub(super) WeakEntity<WorkspaceView>);
 impl Render for TitleBarLeading {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let gutter = crate::zoom::window_controls_gutter(cx);
-        let control = self
+        let controls = self
             .0
             .update(cx, |workspace, cx| {
-                (!workspace.sidebar_expanded() && !workspace.shows_three_pane_list(window, cx))
-                    .then(|| workspace.toolbar_leading(window, cx))
+                let sidebar_open = workspace.sidebar_expanded();
+                let list_open = workspace.shows_three_pane_list(window, cx);
+                let on_session = matches!(workspace.current_route(), Route::Session(_))
+                    && workspace.route_content.is_none();
+                if list_open {
+                    None
+                } else if !sidebar_open {
+                    let row = div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(workspace.toolbar_leading(window, cx))
+                        .when(on_session && !cx.is_test(), |row| {
+                            row.child(workspace.notes_list_toggle(window, cx))
+                        });
+                    Some((true, row))
+                } else if on_session && !cx.is_test() {
+                    let row = div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(workspace.notes_list_toggle(window, cx));
+                    Some((false, row))
+                } else {
+                    None
+                }
             })
             .ok()
             .flatten();
-        let inset = if control.is_some() { px(8.) } else { px(12.) };
+        let inset = if controls.is_some() { px(8.) } else { px(12.) };
         div()
             .flex_shrink_0()
             .h_full()
             .flex()
             .items_center()
-            .when_some(control, |leading, control| {
-                leading.pl(gutter).child(control)
+            .when_some(controls, |leading, (needs_gutter, control)| {
+                leading
+                    .pl(if needs_gutter { gutter } else { px(8.) })
+                    .child(control)
             })
             .child(crate::platform::windows::title_area().flex_none().w(inset))
     }

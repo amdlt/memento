@@ -9,7 +9,7 @@ use super::{
     page_width::SidebarSlide,
     shell::{
         GoBack, GoForward, KEY_CONTEXT, Navigate, OpenPicker, SidebarFilter, ToggleChat,
-        ToggleSidebar, WorkspaceAction, WorkspaceView,
+        ToggleNotesList, ToggleSidebar, WorkspaceAction, WorkspaceView,
     },
 };
 use crate::application::{STARTUP_FAILED_TOAST, toasts};
@@ -271,11 +271,10 @@ impl WorkspaceView {
         self.page.is_none() || !self.library.read(cx).is_empty()
     }
 
-    pub(super) fn shows_three_pane_list(&self, window: &Window, cx: &gpui::App) -> bool {
-        !cx.is_test()
+    pub(super) fn shows_three_pane_list(&self, _window: &Window, _cx: &gpui::App) -> bool {
+        self.notes_list_sidebar
             && self.route_content.is_none()
             && matches!(self.current_route(), Route::Session(_))
-            && window.viewport_size().width >= px(920.)
     }
 
     fn smart_agenda_detection_banner(
@@ -556,7 +555,8 @@ impl WorkspaceView {
                                     .size(px(14.))
                                     .text_color(colors.muted_foreground),
                             ),
-                    ),
+                    )
+                    .child(self.notes_list_toggle(window, cx)),
             )
             .child(
                 div()
@@ -1078,6 +1078,7 @@ impl Render for WorkspaceView {
                 this.navigate(Navigate::Open(Route::settings("app"), false), cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(cx.listener(|this, _: &ToggleNotesList, _, cx| this.toggle_notes_list(cx)))
             .on_action(
                 cx.listener(|this, _: &GoBack, _, cx| this.navigate(Navigate::History(false), cx)),
             )

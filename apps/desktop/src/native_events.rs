@@ -45,6 +45,8 @@ gpui::actions!(
         ActualSize,
         ZoomIn,
         ZoomOut,
+        ToggleFoldersMenu,
+        ToggleNotesListMenu,
         ToggleFullScreen,
         Minimize,
         Zoom,
@@ -118,6 +120,15 @@ pub fn app_menus(state: &MenuState) -> Vec<Menu> {
         menu(
             tr("View menu"),
             vec![
+                MenuItem::action(
+                    SharedString::new_static("Toggle Folders Sidebar"),
+                    ToggleFoldersMenu,
+                ),
+                MenuItem::action(
+                    SharedString::new_static("Toggle Notes List"),
+                    ToggleNotesListMenu,
+                ),
+                MenuItem::separator(),
                 MenuItem::action(tr("Actual Size"), ActualSize),
                 MenuItem::action(tr("Zoom In"), ZoomIn),
                 MenuItem::action(tr("Zoom Out"), ZoomOut),
@@ -174,17 +185,21 @@ fn menu_bindings() -> Vec<KeyBinding> {
 }
 
 pub fn workspace_bindings(cx: &App) -> Vec<KeyBinding> {
-    use crate::workspace::{GoBack, GoForward, KEY_CONTEXT, OpenPicker, ToggleChat, ToggleSidebar};
+    use crate::workspace::{
+        GoBack, GoForward, KEY_CONTEXT, OpenPicker, ToggleChat, ToggleNotesList, ToggleSidebar,
+    };
     let context = Some(Rc::new(KeyBindingContextPredicate::Identifier(
         KEY_CONTEXT.into(),
     )));
-    let bindings: [(&str, Box<dyn Action>); 8] = [
+    let bindings: [(&str, Box<dyn Action>); 10] = [
         ("secondary-n", Box::new(NewNote)),
         ("secondary-shift-n", Box::new(NewRecording)),
         ("secondary-k", Box::new(OpenPicker)),
         ("secondary-j", Box::new(ToggleChat)),
         ("secondary-,", Box::new(Settings)),
         ("secondary-\\", Box::new(ToggleSidebar)),
+        ("alt-secondary-\\", Box::new(ToggleNotesList)),
+        ("secondary-shift-\\", Box::new(ToggleNotesList)),
         ("secondary-[", Box::new(GoBack)),
         ("secondary-]", Box::new(GoForward)),
     ];
@@ -574,6 +589,8 @@ impl NativeEvents {
         cx.on_action(|_: &ActualSize, cx| zoom::apply(zoom::Step::Reset, cx));
         cx.on_action(|_: &ZoomIn, cx| zoom::apply(zoom::Step::In, cx));
         cx.on_action(|_: &ZoomOut, cx| zoom::apply(zoom::Step::Out, cx));
+        cx.on_action(|_: &ToggleFoldersMenu, cx| replay(cx, "cmd-\\"));
+        cx.on_action(|_: &ToggleNotesListMenu, cx| replay(cx, "alt-cmd-\\"));
         cx.on_action(|_: &ToggleFullScreen, cx| {
             on_active_window(cx, |window, _| window.toggle_fullscreen())
         });
