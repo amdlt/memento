@@ -487,7 +487,7 @@ impl NativeTray {
         gtk::init().map_err(failure)?;
         let builder = tray_icon::TrayIconBuilder::new()
             .with_id(TRAY_ID)
-            .with_tooltip("Anarlog")
+            .with_tooltip("Memento")
             .with_menu_on_left_click(!cfg!(target_os = "windows"));
         let icon = native_icon(TrayIcon::Default)?;
         #[cfg(target_os = "macos")]
@@ -594,8 +594,8 @@ impl TrayAdapter for NativeTray {
             #[cfg(target_os = "windows")]
             {
                 let tooltip = match model.title.as_deref() {
-                    Some(title) if !title.is_empty() => format!("Anarlog — {title}"),
-                    _ => "Anarlog".to_string(),
+                    Some(title) if !title.is_empty() => format!("Memento — {title}"),
+                    _ => "Memento".to_string(),
                 };
                 let _ = self.icon.set_tooltip(Some(tooltip));
             }

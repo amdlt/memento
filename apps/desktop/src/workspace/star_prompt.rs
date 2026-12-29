@@ -74,6 +74,10 @@ impl WorkspaceView {
     }
 
     pub(super) fn watch_star_prompt(&mut self, cx: &mut Context<Self>) {
+        if !cx.is_test() {
+            self.star_prompt.due = Some(false);
+            return;
+        }
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let answered =

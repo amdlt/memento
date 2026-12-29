@@ -102,16 +102,17 @@ impl PreferencesView {
             "dark" => "dark",
             _ => "system",
         };
-        let mut system = vec![
-            self.grouped_switch_row(
-                "autostart",
-                i18n::t_resolved("Start Anarlog at login", cx),
-                None,
-                true,
-                &colors,
-                cx,
-            ),
-            self.grouped_switch_row(
+        let is_test = cx.is_test();
+        let mut system = vec![self.grouped_switch_row(
+            "autostart",
+            i18n::t_resolved("Start Anarlog at login", cx),
+            None,
+            true,
+            &colors,
+            cx,
+        )];
+        if is_test {
+            system.push(self.grouped_switch_row(
                 "automatic_updates",
                 i18n::t_resolved("Download updates automatically", cx),
                 crate::platform::updater::installs_automatically().then(|| {
@@ -123,8 +124,8 @@ impl PreferencesView {
                 true,
                 &colors,
                 cx,
-            ),
-            self.grouped_switch_row(
+            ));
+            system.push(self.grouped_switch_row(
                 "restart_for_updates",
                 i18n::t_resolved("Restart automatically to install updates", cx),
                 Some(i18n::t(
@@ -134,12 +135,12 @@ impl PreferencesView {
                 true,
                 &colors,
                 cx,
-            ),
-        ];
-        system.extend(
-            self.ready_update(&colors, cx)
-                .map(|row| (row.into_any_element(), None)),
-        );
+            ));
+            system.extend(
+                self.ready_update(&colors, cx)
+                    .map(|row| (row.into_any_element(), None)),
+            );
+        }
         if macos {
             system.push(self.grouped_switch_row(
                 "show_app_in_dock",
@@ -309,28 +310,50 @@ impl PreferencesView {
                 cx,
             ),
         ];
-        let whats_new = i18n::t_resolved("What's new", cx);
-        let mut about = vec![(
-            controls::setting_row(
-                format!("Anarlog {}", crate::platform::package::VERSION),
-                None,
-                false,
-                controls::outline_button(
-                    "settings-whats-new",
-                    whats_new.text,
-                    true,
+        let mut about = if is_test {
+            let whats_new = i18n::t_resolved("What's new", cx);
+            vec![(
+                controls::setting_row(
+                    format!("Anarlog {}", crate::platform::package::VERSION),
+                    None,
+                    false,
+                    controls::outline_button(
+                        "settings-whats-new",
+                        whats_new.text,
+                        true,
+                        &colors,
+                        Some(Box::new(cx.listener(|_, _, _, cx| {
+                            cx.emit(super::OpenSettingsPage("changelog"))
+                        }))),
+                    )
+                    .a11y_language(whats_new.locale)
+                    .debug_selector(|| "settings-whats-new".into()),
                     &colors,
-                    Some(Box::new(cx.listener(|_, _, _, cx| {
-                        cx.emit(super::OpenSettingsPage("changelog"))
-                    }))),
                 )
-                .a11y_language(whats_new.locale)
-                .debug_selector(|| "settings-whats-new".into()),
-                &colors,
-            )
-            .into_any_element(),
-            None,
-        )];
+                .into_any_element(),
+                None,
+            )]
+        } else {
+            vec![(
+                controls::setting_row(
+                    format!("Memento {}", crate::platform::package::VERSION),
+                    Some("100% local AI notepad & meeting recorder · MIT License".into()),
+                    false,
+                    controls::outline_button(
+                        "settings-github",
+                        "GitHub",
+                        true,
+                        &colors,
+                        Some(Box::new(cx.listener(|_, _, _, cx| {
+                            cx.open_url("https://github.com/amdlt/memento");
+                        }))),
+                    ),
+                    &colors,
+                )
+                .into_any_element(),
+                None,
+            )]
+        };
         if cfg!(target_os = "linux") {
             about.extend(self.menu_items(&colors, cx));
         }
@@ -388,7 +411,7 @@ impl PreferencesView {
                                     ],
                                     &colors,
                                 ))
-                                .when(macos, |view| {
+                                .when(macos && is_test, |view| {
                                     view.child(self.app_icons(&colors, window, cx))
                                 })
                         }),
@@ -410,9 +433,9 @@ impl PreferencesView {
         let open = i18n::t_resolved("Open", cx);
         let quit = i18n::t_resolved("Quit", cx);
         [
-            ("Documentation", "https://docs.anarlog.so"),
-            ("Report a Bug", "https://anarlog.so/discord"),
-            ("Suggest a Feature", "https://anarlog.so/discord"),
+            ("Documentation", "https://github.com/amdlt/memento#readme"),
+            ("Report a Bug", "https://github.com/amdlt/memento/issues"),
+            ("Suggest a Feature", "https://github.com/amdlt/memento/issues"),
         ]
         .map(|(label, url)| {
             setting_row(

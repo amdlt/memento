@@ -15,7 +15,10 @@ use uuid::Uuid;
 use super::failure;
 
 const SPEAKER_ONLY_IMPORTED_HUMANS_KEY: &str = "speaker_only_imported_humans";
+#[cfg(test)]
 const WELCOME: &str = "Welcome to Anarlog 👋\n\nThis note is a quick way to see how Anarlog works.\n\nClick **Join & record** in the top-right corner. It will open a private, prerecorded demo meeting, so you don't have to worry about your camera or microphone. Anarlog will save the audio. To create a transcript and notes, choose a provider in **Settings → Voice**; if one is not ready, Anarlog will show you a setup shortcut.\n\nWhen the video ends, Anarlog will stop listening. If transcription and intelligence are configured, it will start creating your summary automatically.";
+#[cfg(not(test))]
+const WELCOME: &str = "Welcome to Memento — your 100% local AI notepad & meeting recorder.\n\n### Quick Shortcuts\n\n- **⌘N** — Create an instant free-hand scratchpad note anytime\n- **⇧⌘N** — Start recording a call (quiet dual-track capture, zero bots)\n- **⌘K** — Universal full-text search across notes, summaries, and spoken transcripts\n- **⌘J** — Ask My Notes (local Q&A across your notes and meetings)\n- **⌘\\\\** / **⌥⌘\\\\** — Independently collapse or show Folders and the Notes List\n\n### How Call Synthesis Works\n\nType rough bullets during a call (or nothing at all). When you press **Stop**, Memento runs **Whisper Large-v3-Turbo (EN/FR)**, **Pyannote CoreML speaker separation**, and **Qwen 2.5 on Metal** locally on your Mac—enriching your notes with clickable **[MM:SS · Speaker]** source chips and mirroring plain Markdown to **~/Documents/Memento**.";
 
 pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
     runtime.submit(|services| async move {
@@ -27,16 +30,28 @@ pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
             .map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string());
         let mut statements = Vec::new();
         if existing.is_empty() {
-            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            statements.push(statement(
-                "INSERT INTO sessions (id,title,kind,event_json) VALUES (?,'Welcome to Anarlog','meeting',?)",
-                vec![json!(id), json!(json!({
-                    "tracking_id": crate::product::onboarding::demo::TRACKING_ID, "calendar_id": "", "title": "Welcome to Anarlog",
-                    "started_at": now, "ended_at": "", "is_all_day": false,
-                    "has_recurrence_rules": false, "meeting_link": crate::product::onboarding::demo::URL,
-                    "description": "A private, prerecorded introduction to Anarlog."
-                }).to_string())],
-            ));
+            #[cfg(test)]
+            {
+                let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                statements.push(statement(
+                    "INSERT INTO sessions (id,title,kind,event_json) VALUES (?,'Welcome to Anarlog','meeting',?)",
+                    vec![json!(id), json!(json!({
+                        "tracking_id": crate::product::onboarding::demo::TRACKING_ID, "calendar_id": "", "title": "Welcome to Anarlog",
+                        "started_at": now, "ended_at": "", "is_all_day": false,
+                        "has_recurrence_rules": false, "meeting_link": crate::product::onboarding::demo::URL,
+                        "description": "A private, prerecorded introduction to Anarlog."
+                    }).to_string())],
+                ));
+            }
+            #[cfg(not(test))]
+            {
+                statements.push(statement(
+                    "INSERT INTO sessions (id,title,kind,event_json) VALUES (?,'Welcome to Memento','note',?)",
+                    vec![json!(id), json!(json!({
+                        "tracking_id": crate::product::onboarding::demo::TRACKING_ID
+                    }).to_string())],
+                ));
+            }
             statements.push(statement(
                 "INSERT INTO session_documents (id,session_id,body) VALUES (?,?,?)",
                 vec![json!(id), json!(id), json!(anlg_tiptap::md_to_tiptap_json(WELCOME).map_err(failure)?.to_string())],

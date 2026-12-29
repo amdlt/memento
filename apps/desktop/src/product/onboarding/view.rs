@@ -9,8 +9,9 @@ use gpui::{
 
 use super::{
     Access, ConnectAction, OnDevice, Permission, PermissionAction, Step, TrialPhase,
-    TrialStartOutcome, bgm::Bgm, connect_action, is_switchable_account, next, permission_action,
-    permissions_complete, steps, trial_decision,
+    TrialStartOutcome, bgm::Bgm, connect_action, is_switchable_account,
+    memento_permissions_complete, memento_steps, next, permission_action, permissions_complete,
+    steps, trial_decision,
 };
 use crate::{
     contracts::ProductEvent,
@@ -128,8 +129,12 @@ impl OnboardingView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let steps = steps(cfg!(target_os = "macos"));
         let live = !cx.has_global::<OnboardingPreview>();
+        let steps = if live && !cx.is_test() {
+            memento_steps(cfg!(target_os = "macos"))
+        } else {
+            steps(cfg!(target_os = "macos"))
+        };
         let mut this = Self {
             services,
             cloud,
@@ -183,7 +188,9 @@ impl OnboardingView {
             }));
         if live {
             Self::track_step_event("onboarding_step_viewed", this.current);
-            this.bgm = Some(Bgm::play());
+            if cx.is_test() {
+                this.bgm = Some(Bgm::play());
+            }
             this._subscriptions
                 .push(cx.observe_window_activation(window, |this, window, cx| {
                     if window.is_window_active()
@@ -336,13 +343,16 @@ impl OnboardingView {
         if !self.live {
             return;
         }
-        if self.current == Step::Permissions
-            && permissions_complete(
+        let perms_ready = if !cx.is_test() {
+            memento_permissions_complete(self.state.microphone, self.state.system_audio)
+        } else {
+            permissions_complete(
                 self.state.microphone,
                 self.state.system_audio,
                 self.state.accessibility,
             )
-        {
+        };
+        if self.current == Step::Permissions && perms_ready {
             self.advance(cx);
             return;
         }

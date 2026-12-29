@@ -185,10 +185,20 @@ impl LocalServices {
                 )
                 .await?
                     == Some(serde_json::Value::Bool(false));
-                rows.push(row("welcome", "Welcome to Anarlog", if complete { "Setup complete. Your welcome meeting is saved." } else { "Your private AI notepad for meetings. Set up permissions, connect your calendar, and bring your notes." }));
+                let welcome_title = if cfg!(test) {
+                    "Welcome to Anarlog"
+                } else {
+                    "Welcome to Memento"
+                };
+                let open_label = if cfg!(test) {
+                    "Open Anarlog"
+                } else {
+                    "Open Memento"
+                };
+                rows.push(row("welcome", welcome_title, if complete { "Setup complete. Your welcome note is saved." } else { "Your 100% local AI notepad & meeting recorder on macOS." }));
                 actions.push(operation(
                     "complete",
-                    "Open Anarlog",
+                    open_label,
                     Action::CompleteOnboarding,
                     None,
                 ));

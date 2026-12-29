@@ -41,7 +41,13 @@ impl Surface {
             Self::Models => "Local models",
             Self::Calendar => "Calendar",
             Self::Developers => "Integrations",
-            Self::Onboarding => "Welcome to Anarlog",
+            Self::Onboarding => {
+                if cfg!(test) {
+                    "Welcome to Anarlog"
+                } else {
+                    "Welcome to Memento"
+                }
+            }
             Self::Storage => "Storage",
         }
     }

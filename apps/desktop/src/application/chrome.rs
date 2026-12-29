@@ -151,18 +151,18 @@ const MENUS: [(&str, &str, &[Option<Entry>]); 4] = [
             Some(Entry {
                 label: "Documentation",
                 shortcut: "",
-                command: Command::Link("https://docs.anarlog.so"),
+                command: Command::Link("https://github.com/amdlt/memento#readme"),
             }),
             None,
             Some(Entry {
                 label: "Report a Bug",
                 shortcut: "",
-                command: Command::Link("https://anarlog.so/discord"),
+                command: Command::Link("https://github.com/amdlt/memento/issues"),
             }),
             Some(Entry {
                 label: "Suggest a Feature",
                 shortcut: "",
-                command: Command::Link("https://anarlog.so/discord"),
+                command: Command::Link("https://github.com/amdlt/memento/issues"),
             }),
             None,
             Some(Entry {

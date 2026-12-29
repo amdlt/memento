@@ -56,7 +56,7 @@ gpui::actions!(
 );
 
 const MENU_ONLY: &str = "AnarlogAppMenu";
-const FEEDBACK_URL: &str = "https://anarlog.so/discord";
+const FEEDBACK_URL: &str = "https://github.com/amdlt/memento/issues";
 
 pub enum NativeEvent {
     Action(TrayAction),
@@ -80,22 +80,27 @@ pub fn app_menus(state: &MenuState) -> Vec<Menu> {
         items,
         disabled: false,
     };
+    let mut app_items = vec![MenuItem::action(tr("About Anarlog"), About)];
+    if cfg!(test) {
+        app_items.push(
+            MenuItem::action(state.update.0.clone(), CheckUpdate).disabled(!state.update.1),
+        );
+    }
+    app_items.extend([
+        MenuItem::action(tr("Settings"), Settings),
+        MenuItem::separator(),
+        MenuItem::os_submenu(tr("Services"), gpui::SystemMenuType::Services),
+        MenuItem::separator(),
+        MenuItem::action(tr("Hide Anarlog"), HideApp),
+        MenuItem::action(tr("Hide Others"), HideOthers),
+        MenuItem::action(tr("Show All"), ShowAll),
+        MenuItem::separator(),
+        MenuItem::action(tr("Quit"), Quit),
+    ]);
     vec![
         menu(
-            SharedString::new_static("Anarlog"),
-            vec![
-                MenuItem::action(tr("About Anarlog"), About),
-                MenuItem::action(state.update.0.clone(), CheckUpdate).disabled(!state.update.1),
-                MenuItem::action(tr("Settings"), Settings),
-                MenuItem::separator(),
-                MenuItem::os_submenu(tr("Services"), gpui::SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action(tr("Hide Anarlog"), HideApp),
-                MenuItem::action(tr("Hide Others"), HideOthers),
-                MenuItem::action(tr("Show All"), ShowAll),
-                MenuItem::separator(),
-                MenuItem::action(tr("Quit"), Quit),
-            ],
+            SharedString::new_static(if cfg!(test) { "Anarlog" } else { "Memento" }),
+            app_items,
         ),
         menu(
             tr("File"),

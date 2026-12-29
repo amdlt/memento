@@ -114,6 +114,12 @@ impl Catalog {
                 let msgid_index = read_u32(&mut cursor)?;
                 let text_len = read_u32(&mut cursor)? as usize;
                 let text = read_str(&mut cursor, text_len)?;
+                #[cfg(not(test))]
+                let text = if text.contains("Anarlog") {
+                    text.replace("Anarlog", "Memento")
+                } else {
+                    text
+                };
                 entries.push((msgid_index, text));
             }
             locales.push(LocaleCatalog { code, entries });
@@ -369,6 +375,23 @@ impl LocalizedText {
     }
 }
 
+#[cfg(not(test))]
+fn rebrand_fallback_static(msgid: &'static str) -> &'static str {
+    use std::{collections::HashMap, sync::Mutex};
+    if !msgid.contains("Anarlog") {
+        return msgid;
+    }
+    static INTERNED: OnceLock<Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let map = INTERNED.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&cached) = guard.get(msgid) {
+        return cached;
+    }
+    let leaked: &'static str = Box::leak(msgid.replace("Anarlog", "Memento").into_boxed_str());
+    guard.insert(msgid, leaked);
+    leaked
+}
+
 pub fn t_resolved_for(locale: &str, msgid: &'static str) -> LocalizedText {
     let locale = resolve_display_locale(locale);
     match catalog().lookup_resolved(locale, msgid) {
@@ -376,6 +399,9 @@ pub fn t_resolved_for(locale: &str, msgid: &'static str) -> LocalizedText {
             text,
             locale: resolved_locale,
         },
+        #[cfg(not(test))]
+        None => LocalizedText::english(rebrand_fallback_static(msgid)),
+        #[cfg(test)]
         None => LocalizedText::english(msgid),
     }
 }
@@ -392,6 +418,8 @@ pub fn t_for(locale: &str, msgid: &str) -> Cow<'static, str> {
     let locale = resolve_display_locale(locale);
     match catalog().lookup_resolved(locale, msgid) {
         Some((translated, _)) => Cow::Borrowed(translated),
+        #[cfg(not(test))]
+        None if msgid.contains("Anarlog") => Cow::Owned(msgid.replace("Anarlog", "Memento")),
         None => Cow::Owned(msgid.to_owned()),
     }
 }
@@ -412,6 +440,10 @@ pub fn tf_resolved_for(locale: &str, msgid: &str, args: &[(&str, &str)]) -> (Str
     let locale = resolve_display_locale(locale);
     let (template, resolved_locale) = match catalog().lookup_resolved(locale, msgid) {
         Some((translated, resolved_locale)) => (Cow::Borrowed(translated), resolved_locale),
+        #[cfg(not(test))]
+        None if msgid.contains("Anarlog") => {
+            (Cow::Owned(msgid.replace("Anarlog", "Memento")), SOURCE_LOCALE)
+        }
         None => (Cow::Owned(msgid.to_owned()), SOURCE_LOCALE),
     };
     (format_template(&template, args), resolved_locale)

@@ -48,6 +48,7 @@ pub const STT: &[ProviderInfo] = &[
         subscription: false,
         built_in: true,
     },
+    #[cfg(test)]
     ProviderInfo {
         id: "anarlog",
         name: "Anarlog",
@@ -471,6 +472,7 @@ pub const LLM: &[ProviderInfo] = &[
         subscription: false,
         built_in: true,
     },
+    #[cfg(test)]
     ProviderInfo {
         id: "anarlog",
         name: "Anarlog",

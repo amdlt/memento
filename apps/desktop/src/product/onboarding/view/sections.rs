@@ -487,6 +487,27 @@ impl OnboardingView {
                     )
                 })
         };
+        let memento_ui = self.live && !cx.is_test();
+        let mic_enabled = if memento_ui {
+            "Microphone ready"
+        } else {
+            "Anarlog can hear your voice"
+        };
+        let mic_enable = if memento_ui {
+            "Allow Microphone access"
+        } else {
+            "Help Anarlog listen to you"
+        };
+        let sys_enabled = if memento_ui {
+            "System Audio ready"
+        } else {
+            "Anarlog can hear others"
+        };
+        let sys_enable = if memento_ui {
+            "Allow System Audio capture"
+        } else {
+            "Help Anarlog listen to others"
+        };
         div()
             .flex()
             .flex_col()
@@ -494,8 +515,8 @@ impl OnboardingView {
             .child(block(
                 Permission::Microphone,
                 "Microphone",
-                "Anarlog can hear your voice",
-                "Help Anarlog listen to you",
+                mic_enabled,
+                mic_enable,
                 "product/Mic01Icon.svg",
                 window,
                 cx,
@@ -503,21 +524,39 @@ impl OnboardingView {
             .child(block(
                 Permission::SystemAudio,
                 "System Audio",
-                "Anarlog can hear others",
-                "Help Anarlog listen to others",
+                sys_enabled,
+                sys_enable,
                 "product/VolumeHighIcon.svg",
                 window,
                 cx,
             ))
-            .child(block(
-                Permission::Accessibility,
-                &ACCESSIBILITY_PANE,
-                "Anarlog can read meeting details",
-                "Help Anarlog read meeting activity",
-                "product/Cursor01Icon.svg",
-                window,
-                cx,
-            ))
+            .when(!memento_ui, |col| {
+                col.child(block(
+                    Permission::Accessibility,
+                    &ACCESSIBILITY_PANE,
+                    "Anarlog can read meeting details",
+                    "Help Anarlog read meeting activity",
+                    "product/Cursor01Icon.svg",
+                    window,
+                    cx,
+                ))
+            })
+            .when(memento_ui, |col| {
+                let skip = Self::stop("onboarding-permissions-skip", window, cx);
+                col.child(
+                    div().pt_2().flex().items_center().child(
+                        self.tracked(
+                            secondary_button("onboarding-permissions-skip", colors),
+                            &skip,
+                            colors,
+                            cx,
+                        )
+                        .a11y_button("Skip for now")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skip(true, cx)))
+                        .child("Skip for now →"),
+                    ),
+                )
+            })
             .into_any_element()
     }
 
@@ -1509,6 +1548,16 @@ impl OnboardingView {
     }
 
     fn final_description(&self, colors: &Theme, cx: &Context<Self>) -> AnyElement {
+        if self.live && !cx.is_test() {
+            return div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_color(colors.muted_foreground)
+                .child("Whisper Large-v3-Turbo (EN/FR) · Pyannote CoreML speaker separation · Qwen 2.5 Metal synthesis.")
+                .child("Notes & summaries stay in local SQLite and mirror automatically to ~/Documents/Memento.")
+                .into_any_element();
+        }
         let [discord, github, x] = &self.social_focus;
         let social = |id: &'static str,
                       path: &'static str,
@@ -1675,8 +1724,12 @@ impl Render for OnboardingView {
         let mut colors = theme(window);
         colors.muted_foreground = rgb(if is_dark(window) { 0xb9ae9e } else { 0x6d6459 }).into();
         let muted = colors.muted_foreground;
+        let memento_ui = self.live && !cx.is_test();
         let description = self.final_description(&colors, cx);
         let permissions_description = (self.current == Step::Permissions).then(|| {
+            if memento_ui {
+                return "Memento records your microphone and system audio locally on your Mac (zero cloud, zero call bots).".into_any_element();
+            }
             let template = i18n::t_resolved(
                 "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat.",
                 cx,
@@ -1701,8 +1754,16 @@ impl Render for OnboardingView {
             self.section(
                 Step::Permissions,
                 Heading {
-                    title: "Start with permissions",
-                    completed: "Permissions granted",
+                    title: if memento_ui {
+                        "Audio permissions"
+                    } else {
+                        "Start with permissions"
+                    },
+                    completed: if memento_ui {
+                        "Audio permissions ready"
+                    } else {
+                        "Permissions granted"
+                    },
                     description: permissions_description,
                     skippable: false,
                 },
@@ -1777,7 +1838,7 @@ impl Render for OnboardingView {
                 |this, colors, window, cx| this.finish_section(colors, window, cx),
             ),
         ];
-        let backdrop = self.backdrop(window, &colors);
+        let backdrop = (!memento_ui).then(|| self.backdrop(window, &colors));
         div()
             .id("onboarding")
             .size_full()
@@ -1788,7 +1849,7 @@ impl Render for OnboardingView {
             .bg(colors.card)
             .text_color(colors.foreground)
             .font_family(system_font(cx))
-            .child(backdrop)
+            .children(backdrop)
             .child(
                 div()
                     .relative()
@@ -1800,28 +1861,32 @@ impl Render for OnboardingView {
                     .pr_3()
                     .pl_12()
                     .children(crate::platform::windows::title_bar_space())
-                    .child(
-                        div()
-                            .id("onboarding-mute")
-                            .a11y_button(mute_label.text)
-                            .a11y_language(mute_label.locale)
-                            .tab_index(0)
-                            .p(px(6.))
-                            .rounded(radius::FULL)
-                            .focus_visible(|style| style.shadow(focus_ring(&colors)))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(colors.accent))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_muted(cx)))
-                            .child(icon(
-                                if self.state.muted {
-                                    "product/VolumeXIcon.svg"
-                                } else {
-                                    "product/VolumeHighIcon.svg"
-                                },
-                                16.,
-                                muted,
-                            )),
-                    ),
+                    .when(!memento_ui, |bar| {
+                        bar.child(
+                            div()
+                                .id("onboarding-mute")
+                                .a11y_button(mute_label.text)
+                                .a11y_language(mute_label.locale)
+                                .tab_index(0)
+                                .p(px(6.))
+                                .rounded(radius::FULL)
+                                .focus_visible(|style| style.shadow(focus_ring(&colors)))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(colors.accent))
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| this.set_muted(cx)),
+                                )
+                                .child(icon(
+                                    if self.state.muted {
+                                        "product/VolumeXIcon.svg"
+                                    } else {
+                                        "product/VolumeHighIcon.svg"
+                                    },
+                                    16.,
+                                    muted,
+                                )),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -1837,15 +1902,42 @@ impl Render for OnboardingView {
                     .gap_4()
                     .px_12()
                     .pb_16()
-                    .child(
+                    .child(if memento_ui {
+                        div()
+                            .pt_2()
+                            .pb_4()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(img("product/AnarlogIcon.png").size(px(48.)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        text(28., 34.)
+                                            .font(crate::ui::theme::heading_font())
+                                            .text_color(colors.foreground)
+                                            .child("Welcome to Memento"),
+                                    )
+                                    .child(
+                                        text(13., 18.)
+                                            .text_color(colors.muted_foreground)
+                                            .child("100% local AI notepad & meeting recorder on your Mac."),
+                                    ),
+                            )
+                            .into_any_element()
+                    } else {
                         text(30., 36.)
                             .mr(px(-32.))
                             .pt_4()
                             .pb_4()
                             .font(crate::ui::theme::heading_font())
                             .text_color(colors.foreground)
-                            .child(i18n::t("Welcome to Anarlog", cx)),
-                    )
+                            .child(i18n::t("Welcome to Anarlog", cx))
+                            .into_any_element()
+                    })
                     .children(sections.into_iter().flatten()),
             )
     }

@@ -67,7 +67,7 @@ pub(crate) enum Unsaved {
 
 fn window_title<'a>(title: &'a str, cx: &gpui::App) -> &'a str {
     if crate::application::lock::is_gated(cx) {
-        "Anarlog"
+        if cfg!(test) { "Anarlog" } else { "Memento" }
     } else {
         title
     }

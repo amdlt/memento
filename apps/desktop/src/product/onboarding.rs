@@ -186,6 +186,12 @@ pub fn steps(macos: bool) -> &'static [Step] {
     if macos { MACOS } else { &MACOS[1..] }
 }
 
+pub fn memento_steps(macos: bool) -> &'static [Step] {
+    const MACOS: &[Step] = &[Step::Permissions, Step::Final];
+    const OTHER: &[Step] = &[Step::Final];
+    if macos { MACOS } else { OTHER }
+}
+
 pub fn next(steps: &[Step], step: Step) -> Option<Step> {
     let index = steps.iter().position(|candidate| *candidate == step)?;
     steps.get(index + 1).copied()
@@ -270,6 +276,10 @@ pub fn permissions_complete(
     [microphone, system_audio, accessibility]
         .iter()
         .all(|access| *access == Access::Authorized)
+}
+
+pub fn memento_permissions_complete(microphone: Access, system_audio: Access) -> bool {
+    microphone == Access::Authorized && system_audio == Access::Authorized
 }
 
 pub fn login_completed_title(signed_in: bool, skipped: bool) -> &'static str {

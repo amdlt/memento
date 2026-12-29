@@ -130,7 +130,7 @@ impl NativePermissions {
                     Err(error) => return Err(ServiceError::Failed(error.to_string().into())),
                 }
             }
-            Err(ServiceError::Failed("Open your desktop's Sound settings and allow the microphone and PipeWire portal capture for Anarlog.".into()))
+            Err(ServiceError::Failed("Open your desktop's Sound settings and allow the microphone and PipeWire portal capture for Memento.".into()))
         }
         #[cfg(not(target_os = "linux"))]
         {

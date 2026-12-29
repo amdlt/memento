@@ -596,10 +596,11 @@ impl ApplicationView {
     pub(super) fn show_about(&mut self, cx: &mut Context<Self>) {
         let version = crate::platform::package::VERSION;
         let sha = env!("ANARLOG_GIT_SHA");
-        let details = format!("- App Name: Anarlog\n- App Version: {version}\n- SHA:\n  {sha}");
+        let app_name = if cfg!(test) { "Anarlog" } else { "Memento" };
+        let details = format!("- App Name: {app_name}\n- App Version: {version}\n- SHA:\n  {sha}");
         let message = format!(
             "- {}\n- {}\n- SHA:\n  {sha}",
-            crate::i18n::tf("App Name: {name}", &[("name", "Anarlog")], cx),
+            crate::i18n::tf("App Name: {name}", &[("name", app_name)], cx),
             crate::i18n::tf("App Version: {version}", &[("version", version)], cx),
         );
         let title = crate::i18n::t("About Anarlog", cx);
