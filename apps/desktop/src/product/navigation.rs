@@ -525,6 +525,22 @@ pub fn in_sidebar(page: Page) -> bool {
     )
 }
 
+pub fn is_memento_local_page(page: Page) -> bool {
+    matches!(
+        page.id,
+        "app"
+            | "meetings"
+            | "transcription"
+            | "intelligence"
+            | "privacy"
+            | "notifications"
+            | "shortcuts"
+            | "folders"
+            | "templates"
+            | "settings"
+    )
+}
+
 pub fn former_labels(page: Page) -> &'static [&'static str] {
     match page.id {
         "app" => &["Appearance"],
@@ -757,5 +773,47 @@ mod tests {
             );
         }
         assert!(found("BİLDİRİMLER").is_empty());
+    }
+
+    #[test]
+    fn memento_local_pages_keep_only_offline_settings_and_templates() {
+        let kept: Vec<&'static str> = PAGES
+            .iter()
+            .copied()
+            .filter(|page| is_memento_local_page(*page))
+            .map(|page| page.id)
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "app",
+                "notifications",
+                "shortcuts",
+                "meetings",
+                "transcription",
+                "intelligence",
+                "privacy",
+                "folders",
+                "templates",
+            ]
+        );
+        for stripped in [
+            "profile",
+            "plan",
+            "team",
+            "sync",
+            "developers",
+            "dictation",
+            "calendar",
+            "contacts",
+            "referrals",
+            "insights",
+            "automations",
+            "imports",
+            "crm",
+            "changelog",
+        ] {
+            assert!(!is_memento_local_page(page(stripped)), "{stripped}");
+        }
     }
 }

@@ -33,6 +33,7 @@ gpui::actions!(
         HideOthers,
         ShowAll,
         Quit,
+        NewNote,
         NewRecording,
         CloseWindow,
         Undo,
@@ -97,6 +98,7 @@ pub fn app_menus(state: &MenuState) -> Vec<Menu> {
         menu(
             tr("File"),
             vec![
+                MenuItem::action(SharedString::new_static("New Note"), NewNote),
                 MenuItem::action(tr("Start Recording"), NewRecording),
                 MenuItem::action(tr("Close Window"), CloseWindow),
             ],
@@ -176,8 +178,9 @@ pub fn workspace_bindings(cx: &App) -> Vec<KeyBinding> {
     let context = Some(Rc::new(KeyBindingContextPredicate::Identifier(
         KEY_CONTEXT.into(),
     )));
-    let bindings: [(&str, Box<dyn Action>); 7] = [
-        ("secondary-n", Box::new(NewRecording)),
+    let bindings: [(&str, Box<dyn Action>); 8] = [
+        ("secondary-n", Box::new(NewNote)),
+        ("secondary-shift-n", Box::new(NewRecording)),
         ("secondary-k", Box::new(OpenPicker)),
         ("secondary-j", Box::new(ToggleChat)),
         ("secondary-,", Box::new(Settings)),
@@ -555,6 +558,7 @@ impl NativeEvents {
             let _ = cx;
             events.quit();
         });
+        cx.on_action(|_: &NewNote, cx| replay(cx, "cmd-n"));
         let events = self.clone();
         cx.on_action(move |_: &NewRecording, _| {
             events.send(NativeEvent::Action(TrayAction::StartMeeting))

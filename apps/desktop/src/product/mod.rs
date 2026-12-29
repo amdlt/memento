@@ -863,6 +863,7 @@ impl ProductPane {
             .iter()
             .copied()
             .filter(|page| navigation::in_sidebar(*page))
+            .filter(|page| navigation::is_memento_local_page(*page))
             .filter(|page| searching || page.id != "profile")
             .filter(|page| navigation::matches(*page, &query, locale))
         {
@@ -994,7 +995,7 @@ impl ProductPane {
                     .children(identity)
                     .children(pages.into_iter().map(|page| {
                         let active = page.id == self.active.id;
-                        let locked = account::locked(page.id, page.requires_pro, &account);
+                        let locked = false;
                         let tint = if active { colors.foreground } else { muted };
                         let group = SharedString::from(format!("settings-nav-{}", page.id));
                         let page_label = crate::i18n::t_resolved(page.label, cx);

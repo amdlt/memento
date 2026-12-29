@@ -226,7 +226,7 @@ fn groups(
     )
 }
 
-fn channel(key: &SegmentKey) -> i32 {
+pub(super) fn channel(key: &SegmentKey) -> i32 {
     match key.channel {
         ChannelProfile::DirectMic => 0,
         ChannelProfile::RemoteParty => 1,
@@ -235,6 +235,138 @@ fn channel(key: &SegmentKey) -> i32 {
 }
 
 impl TranscriptView {
+    pub(super) fn refresh_voiceprint_suggestions(&mut self, cx: &mut Context<Self>) {
+        let Ok(reply) =
+            crate::meeting::voiceprints::load_session_suggestions(&self.runtime, &self.session)
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Ok(suggestions) = reply.receive().await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.voiceprint_suggestions != suggestions {
+                        this.voiceprint_suggestions = suggestions;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn dismiss_voiceprint_suggestion(
+        &mut self,
+        ch: i32,
+        speaker_index: i32,
+        cx: &mut Context<Self>,
+    ) {
+        self.voiceprint_suggestions.remove(&(ch, speaker_index));
+        let runtime = self.runtime.clone();
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            crate::meeting::voiceprints::dismiss_session_suggestion(
+                &runtime,
+                &session,
+                ch,
+                speaker_index,
+            )
+            .await;
+            let _ = this.update(cx, |this, cx| this.refresh_voiceprint_suggestions(cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn confirm_voiceprint_suggestion(
+        &mut self,
+        targets: Vec<Target>,
+        human_id: String,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only {
+            return;
+        }
+        let Some(first) = targets.first().cloned() else {
+            return;
+        };
+        let old_label = first.label.to_string();
+        let vp_slot = first
+            .key
+            .speaker_index
+            .map(|idx| (channel(&first.key), idx));
+        let assignments: Vec<SpeakerAssignment> = targets
+            .iter()
+            .filter_map(|target| {
+                Some(SpeakerAssignment {
+                    transcript_id: target.transcript.clone(),
+                    anchor: target.word_ids.first()?.clone(),
+                    human_id: human_id.clone(),
+                    scope: match target.key.speaker_index {
+                        Some(speaker_index) => SpeakerScope::All {
+                            channel: channel(&target.key),
+                            speaker_index,
+                        },
+                        None => SpeakerScope::AllUnnumbered {
+                            key: target.key.clone(),
+                            speaker_label: target.label.to_string(),
+                        },
+                    },
+                })
+            })
+            .collect();
+        if assignments.is_empty() {
+            return;
+        }
+        if let Some(slot) = vp_slot {
+            self.voiceprint_suggestions.remove(&slot);
+        }
+        let word_count: usize = targets.iter().map(|t| t.word_ids.len()).sum();
+        let runtime = self.runtime.clone();
+        let session = self.session.clone();
+        let reply = TranscriptStore(runtime.clone()).assign_participants(
+            session.clone(),
+            assignments,
+            None,
+            None,
+        );
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            if result.is_ok() {
+                track_assignment("all", word_count, false);
+                if let Some((ch, idx)) = vp_slot {
+                    let _ = crate::meeting::voiceprints::record_confirmed_voiceprint(
+                        &runtime,
+                        &session,
+                        ch,
+                        idx,
+                        human_id,
+                        Some(name.clone()),
+                    )
+                    .await;
+                }
+                let updated_docs = crate::meeting::voiceprints::propagate_speaker_rename(
+                    &runtime, &session, old_label, name,
+                )
+                .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.refresh_voiceprint_suggestions(cx);
+                    if updated_docs {
+                        cx.emit(super::TranscriptEvent::SpeakerRenamed);
+                    }
+                    cx.notify();
+                });
+            } else if let Err(error) = result {
+                let _ = this.update(cx, |this, cx| {
+                    this.error = Some(format!("Speaker not assigned: {error}"));
+                    this.refresh_voiceprint_suggestions(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
     pub(super) fn open_picker(
         &mut self,
         segment: String,
@@ -577,6 +709,15 @@ impl TranscriptView {
                 };
                 let word_count: usize = targets.iter().map(|target| target.word_ids.len()).sum();
                 let created_speaker = new_name.is_some();
+                let old_label = first.label.to_string();
+                let vp_slot = first
+                    .key
+                    .speaker_index
+                    .map(|idx| (channel(&first.key), idx));
+                let human_id_for_vp = human_id.clone();
+                let fallback_name_for_vp = new_name.clone();
+                let runtime_for_vp = self.runtime.clone();
+                let session_for_vp = self.session.clone();
                 let reply = TranscriptStore(self.runtime.clone()).assign_participants(
                     self.session.clone(),
                     assignments,
@@ -585,8 +726,55 @@ impl TranscriptView {
                 );
                 cx.spawn(async move |this, cx| {
                     let result = async { reply?.receive().await }.await;
+                    let mut updated_docs = false;
                     if result.is_ok() {
                         track_assignment(scope, word_count, created_speaker);
+                        if all {
+                            let resolved_name = if let Some((ch, idx)) = vp_slot {
+                                crate::meeting::voiceprints::record_confirmed_voiceprint(
+                                    &runtime_for_vp,
+                                    &session_for_vp,
+                                    ch,
+                                    idx,
+                                    human_id_for_vp,
+                                    fallback_name_for_vp,
+                                )
+                                .await
+                            } else if let Some(name) = fallback_name_for_vp {
+                                Some(name)
+                            } else {
+                                let hid = human_id_for_vp;
+                                match runtime_for_vp.read(CancellationToken::new(), move |services| async move {
+                                    let rows = services
+                                        .executor
+                                        .execute(
+                                            "SELECT name FROM humans WHERE id = ? AND deleted_at IS NULL LIMIT 1".into(),
+                                            vec![json!(hid)],
+                                        )
+                                        .await
+                                        .map_err(failure)?;
+                                    Ok(rows
+                                        .first()
+                                        .and_then(|r| r["name"].as_str())
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .map(str::to_owned))
+                                }) {
+                                    Ok(r) => r.receive().await.ok().flatten(),
+                                    Err(_) => None,
+                                }
+                            };
+                            if let Some(new_label) = resolved_name {
+                                updated_docs =
+                                    crate::meeting::voiceprints::propagate_speaker_rename(
+                                        &runtime_for_vp,
+                                        &session_for_vp,
+                                        old_label,
+                                        new_label,
+                                    )
+                                    .await;
+                            }
+                        }
                     }
                     let _ = this.update(cx, |this, cx| {
                         match result {
@@ -605,6 +793,12 @@ impl TranscriptView {
                                         .is_none_or(|picker| !picker.is_selection())
                                 {
                                     this.clear_selection();
+                                }
+                                if all {
+                                    this.refresh_voiceprint_suggestions(cx);
+                                }
+                                if updated_docs {
+                                    cx.emit(super::TranscriptEvent::SpeakerRenamed);
                                 }
                             }
                             Err(error) => {

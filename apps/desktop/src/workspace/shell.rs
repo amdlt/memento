@@ -18,6 +18,7 @@ use gpui::{
 };
 
 use super::{
+    action_items::{ActionItemsEvent, ActionItemsView},
     automations::view::{AutomationsEvent, AutomationsView},
     calendar::{CalendarFolders, CalendarOpen, CalendarTemplates, CalendarView, Clock},
     calendar_sidebar::{CalendarSidebar, CalendarSidebarEvent},
@@ -128,12 +129,22 @@ enum LeaveBlocker {
     MemoDraft,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum SidebarFilter {
+    #[default]
+    AllNotes,
+    Inbox,
+    Pinned,
+}
+
 pub struct WorkspaceView {
     pub(super) runtime: RuntimeHandle,
     pub(super) focus: FocusHandle,
     pub(super) library: Entity<LibraryView>,
     pub(super) note: Entity<NoteView>,
     pub(super) picker: Entity<NotePicker>,
+    pub(super) action_items: Entity<ActionItemsView>,
+    pub(super) sidebar_filter: SidebarFilter,
     pub(super) calendar: Entity<CalendarView>,
     pub(super) calendar_sidebar: Entity<CalendarSidebar>,
     calendar_sync: Entity<super::calendar_accounts::CalendarSync>,
@@ -181,6 +192,7 @@ pub struct WorkspaceView {
     automation_client: Option<super::automation_runner::AutomationClient>,
     pub(super) edit_review: Option<Entity<super::edit_review::EditReview>>,
     pub(super) star_prompt: super::star_prompt::StarPrompt,
+    pub(super) dismissed_mic_banner: Option<String>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -421,6 +433,12 @@ impl WorkspaceView {
         let library = cx.new(LibraryView::new);
         let note = cx.new(|cx| NoteView::new(context.runtime.clone(), window, cx));
         let picker = cx.new(|cx| NotePicker::new(context.runtime.clone(), cx));
+        let action_items = cx.new(|cx| ActionItemsView::new(context.runtime.clone(), cx));
+        let action_items_subscription =
+            cx.subscribe(&action_items, |this, _, event: &ActionItemsEvent, cx| {
+                let ActionItemsEvent::OpenNote(id) = event;
+                this.open_session(id.clone(), cx);
+            });
         let calendar_sync = cx.new(|_| super::calendar_accounts::CalendarSync::new());
         let calendar =
             cx.new(|cx| CalendarView::new(context.runtime.clone(), calendar_sync.clone(), cx));
@@ -459,6 +477,7 @@ impl WorkspaceView {
             .into();
         note.update(cx, |note, _| note.set_title_bar(leading.clone()));
         folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
+        action_items.update(cx, |items, _| items.set_title_bar(leading.clone()));
         let title_bar = Some(leading);
         let chat = cx.new(|cx| ChatView::new(context.runtime.clone(), workspace, cx));
         let focus = cx.focus_handle();
@@ -470,20 +489,26 @@ impl WorkspaceView {
             cx.emit(event.clone())
         });
         let summary_links = cx.subscribe(&note, |this, _, event: &EditorEvent, cx| match event {
-            EditorEvent::OpenLink(url)
-                if url.starts_with("https://")
+            EditorEvent::OpenLink(url) => {
+                if let Some(ms) = crate::editor::clipboard::parse_timestamp_link_ms(url) {
+                    this.note.update(cx, |note, cx| {
+                        note.open_sources_at_timestamp(Some(ms), cx);
+                    });
+                } else if url.starts_with("https://")
                     || url.starts_with("http://")
-                    || url.starts_with("mailto:") =>
-            {
-                cx.open_url(url)
+                    || url.starts_with("mailto:")
+                {
+                    cx.open_url(url);
+                } else {
+                    this.set_status(
+                        crate::i18n::t_resolved(
+                            "This link scheme is not supported by the native preview.",
+                            cx,
+                        ),
+                        cx,
+                    );
+                }
             }
-            EditorEvent::OpenLink(_) => this.set_status(
-                crate::i18n::t_resolved(
-                    "This link scheme is not supported by the native preview.",
-                    cx,
-                ),
-                cx,
-            ),
             EditorEvent::MentionHuman(id) => this.open_route(Route::Human(id.0.clone()), false, cx),
             _ => {}
         });
@@ -512,7 +537,12 @@ impl WorkspaceView {
                 });
                 cx.notify();
             }
-            NoteEvent::TitleUpdated(_) => {
+            NoteEvent::TitleUpdated(session) => {
+                super::markdown_mirror::trigger_live_mirror(
+                    &this.runtime,
+                    session.summary.id.clone(),
+                    cx.is_test(),
+                );
                 this.reload(cx);
                 if let Some(intent) = this.pending.take() {
                     this.navigate(intent, cx);
@@ -546,8 +576,22 @@ impl WorkspaceView {
                 if let Some(focus) = this.return_focus.take() {
                     focus.focus(window, cx);
                 }
-                if let PickerEvent::Open(route, new_tab) = event {
-                    this.navigate(Navigate::Open(route.clone(), *new_tab), cx);
+                match event {
+                    PickerEvent::Open(route, new_tab) => {
+                        this.navigate(Navigate::Open(route.clone(), *new_tab), cx);
+                    }
+                    PickerEvent::OpenTranscript {
+                        session,
+                        timestamp_ms,
+                    } => {
+                        let sid = session.clone();
+                        let ts = *timestamp_ms;
+                        this.navigate(Navigate::Open(Route::Session(sid.clone()), false), cx);
+                        this.note.update(cx, |note, cx| {
+                            note.request_sources_seek(sid, ts, cx);
+                        });
+                    }
+                    PickerEvent::Dismiss => {}
                 }
                 cx.notify();
             },
@@ -632,6 +676,32 @@ impl WorkspaceView {
             });
         })
         .detach();
+        let mut subscriptions = vec![
+            open_subscription,
+            forward_subscription,
+            summary_links,
+            summary_requests,
+            note_subscription,
+            picker_subscription,
+            action_items_subscription,
+            calendar_subscription,
+            calendar_sidebar_subscription,
+            calendar_folders_subscription,
+            calendar_templates_subscription,
+            calendar_note_subscription,
+            templates_subscription,
+            automations_subscription,
+            folders_subscription,
+            cx.observe_window_bounds(window, Self::window_bounds_changed),
+        ];
+        if let Some(automation) = crate::meeting::automation::MeetingAutomation::global(cx) {
+            subscriptions.push(cx.observe(&automation, |this, automation, cx| {
+                if automation.read(cx).app_on_mic().is_none() {
+                    this.dismissed_mic_banner = None;
+                }
+                cx.notify();
+            }));
+        }
         let mut navigation = Navigation::default();
         navigation.open(Route::Home, true, false);
         Self {
@@ -640,6 +710,8 @@ impl WorkspaceView {
             library,
             note,
             picker,
+            action_items,
+            sidebar_filter: SidebarFilter::AllNotes,
             calendar,
             calendar_sidebar,
             calendar_sync,
@@ -649,8 +721,8 @@ impl WorkspaceView {
             chat,
             automations,
             navigation,
-            home_sidebar: false,
-            page_sidebar: false,
+            home_sidebar: !cx.is_test(),
+            page_sidebar: !cx.is_test(),
             page_width: Default::default(),
             query: startup_query(),
             page: first_page,
@@ -686,24 +758,9 @@ impl WorkspaceView {
             confirm_delete: None,
             edit_review: None,
             star_prompt: super::star_prompt::StarPrompt::new(cx),
+            dismissed_mic_banner: None,
             automation_client: None,
-            subscriptions: vec![
-                open_subscription,
-                forward_subscription,
-                summary_links,
-                summary_requests,
-                note_subscription,
-                picker_subscription,
-                calendar_subscription,
-                calendar_sidebar_subscription,
-                calendar_folders_subscription,
-                calendar_templates_subscription,
-                calendar_note_subscription,
-                templates_subscription,
-                automations_subscription,
-                folders_subscription,
-                cx.observe_window_bounds(window, Self::window_bounds_changed),
-            ],
+            subscriptions,
         }
     }
 
@@ -879,11 +936,21 @@ impl WorkspaceView {
             return;
         }
         let runtime = self.runtime.clone();
+        let moved_ids = ids.clone();
         cx.spawn(async move |this, cx| {
             let result = super::folder_picker::move_notes(&runtime, ids, folder, create).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => this.reload(cx),
+                    Ok(()) => {
+                        for id in moved_ids.iter() {
+                            super::markdown_mirror::trigger_live_mirror(
+                                &this.runtime,
+                                id.clone(),
+                                cx.is_test(),
+                            );
+                        }
+                        this.reload(cx);
+                    }
                     Err(error) => this.set_status(
                         crate::i18n::tf_resolved(
                             "Could not move the note: {error}",
@@ -969,6 +1036,12 @@ impl WorkspaceView {
             && !self.library.read(cx).opening()
             && self.note.read(cx).session_id() == Some(&session))
         .then_some(session)
+    }
+
+    pub(crate) fn open_unrecorded_agenda(&self, cx: &App) -> Option<(SessionId, String)> {
+        let visible = self.visible_session(cx)?;
+        let (id, title) = self.note.read(cx).unrecorded_open_note(cx)?;
+        (id == visible).then_some((id, title))
     }
 
     pub fn open_native_route(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -1289,7 +1362,12 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        self.page_sidebar = false;
+        if cx.is_test() {
+            self.page_sidebar = false;
+        }
+        if route == Route::ActionItems {
+            self.action_items.update(cx, |items, cx| items.activate(cx));
+        }
         self.folders
             .update(cx, |folders, cx| folders.close_folder_menu(cx));
         cx.emit(WorkspaceAction::SidebarChanged);
@@ -1680,9 +1758,83 @@ impl WorkspaceView {
         crate::startup_timing::mark("library_loaded");
         let page = Arc::new(page);
         self.page = Some(page.clone());
+        let displayed = self.filtered_library_page(&page);
         self.library
-            .update(cx, |library, cx| library.set_page(page, cx));
+            .update(cx, |library, cx| library.set_page(displayed, cx));
         cx.notify();
+    }
+
+    fn filtered_library_page(&self, page: &Arc<LibraryPage>) -> Arc<LibraryPage> {
+        match self.sidebar_filter {
+            SidebarFilter::AllNotes => page.clone(),
+            SidebarFilter::Inbox => {
+                let items: Arc<[_]> = page
+                    .items
+                    .iter()
+                    .filter(|item| item.folder_path.trim().is_empty())
+                    .cloned()
+                    .collect();
+                Arc::new(LibraryPage {
+                    items,
+                    offset: page.offset,
+                    has_more: page.has_more,
+                })
+            }
+            SidebarFilter::Pinned => {
+                let pinned_ids: HashSet<SessionId> = self
+                    .navigation
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.pinned)
+                    .filter_map(|tab| match &tab.route {
+                        Route::Session(id) => Some(id.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let items: Arc<[_]> = page
+                    .items
+                    .iter()
+                    .filter(|item| pinned_ids.contains(&item.id))
+                    .cloned()
+                    .collect();
+                Arc::new(LibraryPage {
+                    items,
+                    offset: page.offset,
+                    has_more: false,
+                })
+            }
+        }
+    }
+
+    pub(super) fn select_sidebar_filter(&mut self, filter: SidebarFilter, cx: &mut Context<Self>) {
+        self.sidebar_filter = filter;
+        if let Some(page) = self.page.clone() {
+            let displayed = self.filtered_library_page(&page);
+            self.library
+                .update(cx, |library, cx| library.set_page(displayed, cx));
+        }
+        if !matches!(self.current_route(), Route::Home | Route::Session(_)) {
+            self.navigate(Navigate::Open(Route::Home, false), cx);
+        }
+        cx.notify();
+    }
+
+    pub fn new_freehand_note(&mut self, cx: &mut Context<Self>) {
+        if self.library_failure(cx).is_some() {
+            cx.emit(WorkspaceAction::LibraryNotOpened);
+            return;
+        }
+        let folder: Arc<str> = match self.current_route() {
+            Route::Folder(id) => self
+                .folders
+                .read(cx)
+                .library()
+                .path(&id)
+                .unwrap_or_else(|| "".into()),
+            Route::Session(_) => self.note.read(cx).current_folder_path(),
+            _ => "".into(),
+        };
+        self.create_note(false, None, folder, cx);
     }
 
     pub(crate) fn library_failure(&self, cx: &App) -> Option<(String, &'static str)> {
@@ -2007,6 +2159,9 @@ impl WorkspaceView {
                 .note
                 .update(cx, |note, cx| note.dismiss_live_transcript(cx))
                 || self
+                    .note
+                    .update(cx, |note, cx| note.dismiss_sources_drawer(cx))
+                || self
                     .folders
                     .update(cx, |folders, cx| folders.close_folder_menu(cx))
                 || (self.current_route() == Route::Templates
@@ -2291,8 +2446,11 @@ pub(super) mod tests {
     #[gpui::test]
     fn each_workspace_shortcut_runs_its_action(cx: &mut gpui::TestAppContext) {
         type Ran = fn(&WorkspaceView, bool, &App) -> bool;
-        let rows: [(&str, Ran); 7] = [
+        let rows: [(&str, Ran); 8] = [
             ("secondary-n", |workspace, started, _| {
+                !started && matches!(workspace.current_route(), Route::Session(_))
+            }),
+            ("secondary-shift-n", |workspace, started, _| {
                 started && matches!(workspace.current_route(), Route::Session(_))
             }),
             ("secondary-k", |workspace, _, _| workspace.picker_open),

@@ -228,7 +228,7 @@ impl NoteView {
             .when_some(self.home_chip(colors, cx), |row, chip| {
                 row.child("·").child(chip)
             })
-            .when(!show_title, |row| {
+            .when(!show_title || self.details.has_transcript, |row| {
                 row.child("·")
                     .child(self.summary_language_pill(colors, cx))
             });
@@ -258,7 +258,7 @@ impl NoteView {
             .child(row)
     }
 
-    fn summary_language_pill(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn summary_language_pill(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
         let active = self.details.summary_language.as_deref();
         let pill_option = |id: &'static str,
                            label: &'static str,

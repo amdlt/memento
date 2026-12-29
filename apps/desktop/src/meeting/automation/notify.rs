@@ -122,10 +122,22 @@ impl Prefs<'_> {
     }
 }
 
+pub const OPEN_AGENDA_PREFIX: &str = "open-session:";
+
 pub fn mic_detected(
     key: String,
     apps: &[MicApp],
     nearby: Option<&NearbyEvent>,
+    resources: Option<&Path>,
+) -> Notification {
+    mic_detected_with_agenda(key, apps, nearby, None, resources)
+}
+
+pub fn mic_detected_with_agenda(
+    key: String,
+    apps: &[MicApp],
+    nearby: Option<&NearbyEvent>,
+    open_agenda: Option<&(SessionId, String)>,
     resources: Option<&Path>,
 ) -> Notification {
     let locale = crate::i18n::active_locale();
@@ -148,9 +160,36 @@ pub fn mic_detected(
         .into(),
         icon: apps::footer_icon(resources, &ignorable, platform),
     });
+    let attach_agenda = open_agenda.filter(|_| nearby.is_none());
+    let (title, action_label, event_ids, extra_options) =
+        if let Some((session_id, note_title)) = attach_agenda {
+            let trimmed: String = note_title.trim().chars().take(36).collect();
+            let short = if note_title.trim().chars().count() > 36 {
+                format!("{trimmed}…")
+            } else if trimmed.is_empty() {
+                "Untitled Note".into()
+            } else {
+                trimmed
+            };
+            (
+                "Meeting detected — Start note?".to_owned(),
+                format!("Record into \"{short}\""),
+                vec![format!("{OPEN_AGENDA_PREFIX}{}", session_id.0)],
+                Some(vec!["New Note".to_owned()]),
+            )
+        } else {
+            (
+                apps::detected_title(nearby, locale),
+                crate::i18n::t_static(locale, "Yes").to_owned(),
+                nearby
+                    .map(|event| vec![event.id.clone()])
+                    .unwrap_or_default(),
+                None,
+            )
+        };
     let mut notification = Notification::builder()
         .key(key)
-        .title(apps::detected_title(nearby, locale))
+        .title(title)
         .message("")
         .timeout(BRIEF)
         .source(NotificationSource::MicDetected {
@@ -159,12 +198,11 @@ pub fn mic_detected(
                 .map(|app| apps::display_name(&apps::display_app(app, platform)))
                 .collect(),
             app_ids: ignorable.iter().map(|app| app.id.clone()).collect(),
-            event_ids: nearby
-                .map(|event| vec![event.id.clone()])
-                .unwrap_or_default(),
+            event_ids,
         })
-        .action_label(crate::i18n::t_static(locale, "Yes"))
+        .action_label(action_label)
         .build();
+    notification.options = extra_options;
     notification.footer = footer;
     if let Some(icon) = apps::detected_icon(resources, apps, platform) {
         notification.icon = Some(icon);
@@ -314,6 +352,10 @@ impl Reminders {
 pub enum Step {
     Nothing,
     OpenSession(SessionId),
+    RecordIntoSession {
+        session: SessionId,
+        triggers: Vec<String>,
+    },
     TeamSettings,
     Listen {
         event: Option<String>,
@@ -357,6 +399,19 @@ pub fn respond(action: Action, context: &NotificationContext) -> (bool, Step) {
                     Some(NotificationSource::Session { session_id }) => {
                         Step::OpenSession(SessionId(session_id.as_str().into()))
                     }
+                    Some(NotificationSource::MicDetected { event_ids, .. })
+                        if event_ids
+                            .first()
+                            .is_some_and(|id| id.starts_with(OPEN_AGENDA_PREFIX)) =>
+                    {
+                        let raw = event_ids[0]
+                            .strip_prefix(OPEN_AGENDA_PREFIX)
+                            .unwrap_or_default();
+                        Step::RecordIntoSession {
+                            session: SessionId(raw.into()),
+                            triggers,
+                        }
+                    }
                     Some(
                         NotificationSource::CalendarEvent { .. }
                         | NotificationSource::MicDetected { .. },
@@ -375,14 +430,25 @@ pub fn respond(action: Action, context: &NotificationContext) -> (bool, Step) {
         {
             (false, Step::Nothing)
         }
-        (Action::Option(index), None) => (
-            true,
-            Step::Listen {
-                event: event_of(index),
-                triggers,
-                listen: Some(true),
-            },
-        ),
+        (Action::Option(index), None) => {
+            let agenda_attached = matches!(
+                source,
+                Some(NotificationSource::MicDetected { event_ids, .. })
+                    if event_ids.first().is_some_and(|id| id.starts_with(OPEN_AGENDA_PREFIX))
+            );
+            (
+                true,
+                Step::Listen {
+                    event: if agenda_attached {
+                        None
+                    } else {
+                        event_of(index)
+                    },
+                    triggers,
+                    listen: Some(true),
+                },
+            )
+        }
         (Action::Footer, _) => (
             false,
             if triggers.is_empty() {
@@ -580,5 +646,43 @@ mod tests {
 
         let summary = summary_ready_for_locale(&SessionId("s1".into()), "Weekly Sync", "n1", "en");
         assert_eq!(summary.message, "\"Weekly Sync\" is ready to read.");
+    }
+
+    #[test]
+    fn smart_agenda_attach_notification_routes_primary_to_open_note_and_option_to_new_note() {
+        let zoom = [MicApp::new("us.zoom.xos", "Zoom")];
+        let agenda = (SessionId("agenda-42".into()), "Acme Q1 Prep".to_owned());
+        let notif = mic_detected_with_agenda("k1".into(), &zoom, None, Some(&agenda), None);
+        assert_eq!(
+            notif.action_label.as_deref(),
+            Some("Record into \"Acme Q1 Prep\"")
+        );
+        assert_eq!(notif.options, Some(vec!["New Note".to_owned()]));
+        let ctx = NotificationContext {
+            key: notif.key.clone().unwrap(),
+            source: notif.source.clone(),
+            action: None,
+        };
+        assert_eq!(
+            respond(Action::Confirm, &ctx),
+            (
+                true,
+                Step::RecordIntoSession {
+                    session: SessionId("agenda-42".into()),
+                    triggers: vec!["us.zoom.xos".into()],
+                }
+            )
+        );
+        assert_eq!(
+            respond(Action::Option(0), &ctx),
+            (
+                true,
+                Step::Listen {
+                    event: None,
+                    triggers: vec!["us.zoom.xos".into()],
+                    listen: Some(true),
+                }
+            )
+        );
     }
 }

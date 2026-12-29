@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Package desktop-gpui into a standalone, ad-hoc signed macOS .app bundle (`Anarlog Local.app`).
+"""Package desktop-gpui into a standalone, ad-hoc signed macOS .app bundle (`Memento.app`).
 
 Ensures macOS 14.2+ / 15+ TCC permissions (Microphone, System Audio Process Tap, Notifications)
 and bundled notification/app icons work out of the box without any cloud dependencies.
 """
 
 import argparse
-import os
 import plistlib
 import shutil
-import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -21,7 +19,7 @@ def build_app_bundle(binary: Path, out_app: Path, packaging_dir: Path) -> None:
 
     # Stage & codesign inside a clean temp directory first so macOS iCloud Desktop
     # FinderInfo / FileProvider xattrs never block `codesign`.
-    with tempfile.TemporaryDirectory(prefix="anarlog-local-bundle-") as tmp_root:
+    with tempfile.TemporaryDirectory(prefix="memento-bundle-") as tmp_root:
         staged_app = Path(tmp_root) / out_app.name
         contents = staged_app / "Contents"
         macos_dir = contents / "MacOS"
@@ -64,13 +62,13 @@ def build_app_bundle(binary: Path, out_app: Path, packaging_dir: Path) -> None:
         info.update(
             {
                 "CFBundleDevelopmentRegion": "en",
-                "CFBundleDisplayName": "Anarlog Local",
-                "CFBundleName": "Anarlog Local",
+                "CFBundleDisplayName": "Memento",
+                "CFBundleName": "Memento",
                 "CFBundleExecutable": "desktop-gpui",
-                "CFBundleIdentifier": "com.anarlog.gpui.local",
+                "CFBundleIdentifier": "com.memento.app",
                 "CFBundleInfoDictionaryVersion": "6.0",
                 "CFBundlePackageType": "APPL",
-                "CFBundleShortVersionString": "0.1.0-local",
+                "CFBundleShortVersionString": "0.1.0",
                 "CFBundleVersion": "1",
                 "CFBundleIconFile": "AppIcon",
                 "CFBundleIconName": "AppIcon",
@@ -106,13 +104,13 @@ def main() -> None:
     if release_bin.is_file():
         default_bin = release_bin
 
-    parser = argparse.ArgumentParser(description="Bundle Anarlog Local.app for macOS")
+    parser = argparse.ArgumentParser(description="Bundle Memento.app for macOS")
     parser.add_argument("--binary", type=Path, default=default_bin, help="Path to desktop-gpui binary")
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path.home() / "Applications" / "Anarlog Local.app",
-        help="Destination .app path (defaults to ~/Applications to avoid iCloud Desktop xattrs)",
+        default=Path.home() / "Applications" / "Memento.app",
+        help="Destination .app path (defaults to ~/Applications/Memento.app)",
     )
     args = parser.parse_args()
 

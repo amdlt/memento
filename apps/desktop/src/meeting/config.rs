@@ -673,7 +673,7 @@ impl ProviderServices {
             num_speakers: None,
             min_speakers: Some(2),
             max_speakers: None,
-            known_speakers: Vec::new(),
+            known_speakers: super::voiceprints::load_known_speakers(&self.runtime).await,
         })
     }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Downloads the local on-device AI models for Anarlog Local (Apple Silicon 16 GB edition):
+# Downloads the local on-device AI models for Memento (Apple Silicon 16 GB edition):
 #   1. Whisper Large-v3-Turbo Q8_0 (~834 MB) — bilingual EN/FR code-switching STT
 #   2. Qwen 2.5 3B Instruct Q4_K_M (~2.0 GB) — fast bilingual EN/FR Granola-style note merger
 #      (Pass --7b to also download Qwen 2.5 7B Instruct Q4_K_M, ~4.36 GB)
@@ -50,7 +50,7 @@ download_verified() {
   echo "✓ Installed $label -> $dest"
 }
 
-echo "=== Setting up Anarlog Local AI Models in $PROFILE_DIR/models ==="
+echo "=== Setting up Memento Local AI Models in $PROFILE_DIR/models ==="
 
 download_verified \
   "Whisper Large-v3-Turbo Q8_0 (Bilingual EN/FR Speech-to-Text, 834 MB)" \

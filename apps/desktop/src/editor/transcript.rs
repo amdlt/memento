@@ -98,6 +98,8 @@ pub struct TranscriptView {
     sought_ms: Vec<i64>,
     deleting: bool,
     picker_toggle: bool,
+    pub(super) voiceprint_suggestions:
+        HashMap<(i32, i32), crate::meeting::voiceprints::VoiceprintSuggestion>,
     _playback: Option<Task<()>>,
     _watch: Task<()>,
     _live: Option<Subscription>,
@@ -108,6 +110,7 @@ pub struct TranscriptView {
 pub enum TranscriptEvent {
     ResumeListening,
     OpenTranscriptionSettings,
+    SpeakerRenamed,
 }
 
 impl EventEmitter<TranscriptEvent> for TranscriptView {}
@@ -329,6 +332,7 @@ impl TranscriptView {
             sought_ms: Vec::new(),
             deleting: false,
             picker_toggle: false,
+            voiceprint_suggestions: HashMap::new(),
             _playback: None,
             _watch: watch,
             _live: observe,
@@ -420,6 +424,7 @@ impl TranscriptView {
                                 this.clear_refreshed_splits();
                                 this.hovered = None;
                                 this.sync_editors(cx);
+                                this.refresh_voiceprint_suggestions(cx);
                             }
                             Err(error) => this.error = Some(error),
                         }
@@ -1149,6 +1154,28 @@ impl TranscriptView {
         }
         let _ = playback.send(Command::Seek(Duration::from_millis(start_ms.max(0) as u64)));
         let _ = playback.send(Command::Play);
+    }
+
+    pub fn seek_to_ms(&mut self, start_ms: i64, cx: &mut Context<Self>) {
+        let target = start_ms.max(0);
+        if !self.segments.is_empty() {
+            let seg_idx = self
+                .segments
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, seg)| seg.words.first().is_some_and(|w| w.start_ms <= target))
+                .map(|(idx, _)| idx)
+                .unwrap_or(0);
+            if self
+                .scroll
+                .scroll_to_item(seg_idx + self.retry_position() + usize::from(self.offers_retry(cx)))
+            {
+                self.user_scrolled_away = true;
+            }
+        }
+        self.seek(target, cx);
+        cx.notify();
     }
 
     fn live(&self, cx: &App) -> Option<LiveMeeting> {
@@ -3252,7 +3279,19 @@ impl TranscriptView {
             .as_ref()
             .is_some_and(|picker| picker.is_segment_header(&row.id));
         let targets = speakers::Target::for_row(row, &self.word_transcripts, live_transcript);
+        let suggestion_targets = targets.clone();
         let label = self.row_label(row, cx);
+        let suggestion_slot = (!self.read_only
+            && !row.is_self
+            && row.key.speaker_human_id.is_none()
+            && !targets.is_empty())
+        .then(|| {
+            let idx = row.key.speaker_index?;
+            let ch = speakers::channel(&row.key);
+            let suggestion = self.voiceprint_suggestions.get(&(ch, idx))?.clone();
+            Some((ch, idx, suggestion))
+        })
+        .flatten();
         div()
             .relative()
             .py_1()
@@ -3322,6 +3361,60 @@ impl TranscriptView {
                         }))
                     }),
             )
+            .when_some(suggestion_slot, |header, (ch, idx, suggestion)| {
+                let confirm_targets = suggestion_targets;
+                let human_id = suggestion.human_id.clone();
+                let name = suggestion.name.clone();
+                let pill_text = format!("{} (?) ✓", suggestion.name);
+                header.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .id(("voiceprint-confirm", index))
+                                .a11y_button(format!("Confirm speaker {}", suggestion.name))
+                                .px_2()
+                                .py(px(1.))
+                                .rounded(crate::ui::theme::radius::FULL)
+                                .border_1()
+                                .border_color(colors.primary.opacity(0.35))
+                                .bg(colors.primary.opacity(0.1))
+                                .text_size(px(11.))
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .text_color(colors.foreground)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(colors.primary.opacity(0.18)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.confirm_voiceprint_suggestion(
+                                        confirm_targets.clone(),
+                                        human_id.clone(),
+                                        name.clone(),
+                                        cx,
+                                    );
+                                }))
+                                .child(pill_text),
+                        )
+                        .child(
+                            div()
+                                .id(("voiceprint-dismiss", index))
+                                .a11y_button("Dismiss speaker suggestion")
+                                .px_1()
+                                .py(px(1.))
+                                .rounded(crate::ui::theme::radius::FULL)
+                                .text_size(px(11.))
+                                .text_color(colors.muted_foreground)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(colors.accent).text_color(colors.foreground))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.dismiss_voiceprint_suggestion(ch, idx, cx);
+                                }))
+                                .child("×"),
+                        ),
+                )
+            })
             .into_any_element()
     }
 

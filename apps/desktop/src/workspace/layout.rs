@@ -1,21 +1,25 @@
-use gpui::{Context, MouseButton, Pixels, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    Context, FontWeight, MouseButton, Pixels, Render, SharedString, Window, div, prelude::*, px,
+    svg,
+};
 
 use super::{
     library::LibraryView,
     navigation::Route,
     page_width::SidebarSlide,
     shell::{
-        GoBack, GoForward, KEY_CONTEXT, Navigate, OpenPicker, ToggleChat, ToggleSidebar,
-        WorkspaceAction, WorkspaceView,
+        GoBack, GoForward, KEY_CONTEXT, Navigate, OpenPicker, SidebarFilter, ToggleChat,
+        ToggleSidebar, WorkspaceAction, WorkspaceView,
     },
 };
 use crate::application::{STARTUP_FAILED_TOAST, toasts};
 use crate::chat::state::ChatEvent;
-use crate::native_events::{NewRecording, Settings};
+use crate::native_events::{NewNote, NewRecording, Settings};
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
 const HOME_COLUMN_WIDTH: f32 = 640.;
+const MIDDLE_NOTES_WIDTH: f32 = 264.;
 const SIDEBAR_GAP: f32 = 4.;
 const PAGE_DIVIDER: f32 = 1.;
 
@@ -196,9 +200,17 @@ impl WorkspaceView {
                     .flex_col()
                     .gap_1()
                     .child(Self::empty_action(
+                        "New Note",
+                        crate::i18n::LocalizedText::english("New Note"),
+                        "N",
+                        Self::new_freehand_note,
+                        window,
+                        cx,
+                    ))
+                    .child(Self::empty_action(
                         "Start Recording",
                         crate::i18n::t_resolved("Start Recording", cx),
-                        "N",
+                        "⇧N",
                         Self::new_recording,
                         window,
                         cx,
@@ -257,6 +269,352 @@ impl WorkspaceView {
 
     pub(super) fn home_shows_timeline(&self, cx: &gpui::App) -> bool {
         self.page.is_none() || !self.library.read(cx).is_empty()
+    }
+
+    pub(super) fn shows_three_pane_list(&self, window: &Window, cx: &gpui::App) -> bool {
+        !cx.is_test()
+            && self.route_content.is_none()
+            && matches!(self.current_route(), Route::Session(_))
+            && window.viewport_size().width >= px(920.)
+    }
+
+    fn smart_agenda_detection_banner(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        if cx.is_test()
+            || self.is_creating()
+            || self.recording.iter().any(|id| !self.undo_offered(id))
+        {
+            return None;
+        }
+        let (app_id, app_name) =
+            crate::meeting::automation::MeetingAutomation::global(cx).and_then(|automation| {
+                let automation = automation.read(cx);
+                let app = automation.app_on_mic()?;
+                Some((
+                    app.id.clone(),
+                    crate::meeting::automation::apps::display_name(app),
+                ))
+            })?;
+        if self.dismissed_mic_banner.as_deref() == Some(app_id.as_str()) {
+            return None;
+        }
+        let colors = theme(window);
+        let agenda = self.open_unrecorded_agenda(cx);
+        let banner_text = if app_name.trim().is_empty() {
+            "Meeting detected — Start note?".to_owned()
+        } else {
+            format!("Meeting detected ({app_name}) — Start note?")
+        };
+        let dismiss_id = app_id.clone();
+        Some(
+            div()
+                .id("memento-mic-banner")
+                .w_full()
+                .h(px(36.))
+                .px_3()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .border_b_1()
+                .border_color(colors.border)
+                .bg(colors.primary.opacity(0.08))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .size(px(8.))
+                                .rounded(radius::FULL)
+                                .flex_shrink_0()
+                                .bg(gpui::rgb(0x16a34a)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .text_color(colors.foreground)
+                                .child(banner_text),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .map(|actions| {
+                            if let Some((session_id, title)) = agenda {
+                                let short: String = title.chars().take(28).collect();
+                                let display = if title.chars().count() > 28 {
+                                    format!("{short}…")
+                                } else {
+                                    short
+                                };
+                                let trigger_app = app_id.clone();
+                                actions
+                                    .child(
+                                        div()
+                                            .id("mic-banner-attach-open")
+                                            .a11y_button(format!("Record into {display}"))
+                                            .h(px(24.))
+                                            .px_3()
+                                            .rounded(radius::FULL)
+                                            .flex()
+                                            .items_center()
+                                            .bg(colors.primary)
+                                            .text_color(colors.primary_foreground)
+                                            .text_xs()
+                                            .font_weight(crate::ui::theme::MEDIUM)
+                                            .cursor_pointer()
+                                            .hover(|s| s.opacity(0.9))
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                if let Some(automation) =
+                                                    crate::meeting::automation::MeetingAutomation::global(cx)
+                                                {
+                                                    let sid = session_id.clone();
+                                                    let trig = vec![trigger_app.clone()];
+                                                    automation.update(cx, |a, cx| {
+                                                        a.bind_triggers(&sid, trig, cx);
+                                                    });
+                                                }
+                                                cx.emit(crate::contracts::WorkspaceEvent::Meeting(
+                                                    crate::contracts::MeetingIntent::Start {
+                                                        session_id: session_id.clone(),
+                                                    },
+                                                ));
+                                            }))
+                                            .child(format!("Record into \"{display}\"")),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("mic-banner-new-note")
+                                            .a11y_button("New Note")
+                                            .h(px(24.))
+                                            .px_3()
+                                            .rounded(radius::FULL)
+                                            .border_1()
+                                            .border_color(colors.border)
+                                            .bg(colors.card)
+                                            .flex()
+                                            .items_center()
+                                            .text_xs()
+                                            .font_weight(crate::ui::theme::MEDIUM)
+                                            .text_color(colors.foreground)
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(colors.accent))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.new_recording(cx);
+                                            }))
+                                            .child("New Note"),
+                                    )
+                            } else {
+                                actions.child(
+                                    div()
+                                        .id("mic-banner-start-note")
+                                        .a11y_button("Start Note")
+                                        .h(px(24.))
+                                        .px_3()
+                                        .rounded(radius::FULL)
+                                        .flex()
+                                        .items_center()
+                                        .bg(colors.primary)
+                                        .text_color(colors.primary_foreground)
+                                        .text_xs()
+                                        .font_weight(crate::ui::theme::MEDIUM)
+                                        .cursor_pointer()
+                                        .hover(|s| s.opacity(0.9))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.new_recording(cx);
+                                        }))
+                                        .child("Start Note"),
+                                )
+                            }
+                        })
+                        .child(
+                            div()
+                                .id("mic-banner-dismiss")
+                                .a11y_button("Dismiss meeting banner")
+                                .size(px(22.))
+                                .rounded(radius::FULL)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(colors.accent).text_color(colors.foreground))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.dismissed_mic_banner = Some(dismiss_id.clone());
+                                    cx.notify();
+                                }))
+                                .child("×"),
+                        ),
+                ),
+        )
+    }
+
+    fn middle_notes_column(
+        &mut self,
+        with_leading_controls: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let colors = theme(window);
+        self.library.update(cx, |library, cx| {
+            library.set_title_row(None, cx);
+            library.set_banner(None);
+            library.set_bottom_inset(px(0.));
+        });
+        let filter_title = match self.sidebar_filter {
+            SidebarFilter::AllNotes => "All Notes",
+            SidebarFilter::Inbox => "Inbox",
+            SidebarFilter::Pinned => "Pinned",
+        };
+        let gutter = if with_leading_controls {
+            crate::zoom::window_controls_gutter(cx)
+        } else {
+            px(12.)
+        };
+        div()
+            .id("memento-notes-column")
+            .w(px(MIDDLE_NOTES_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(colors.border)
+            .bg(colors.background.opacity(0.45))
+            .child(
+                div()
+                    .h(crate::zoom::title_bar_height(cx))
+                    .flex_shrink_0()
+                    .pl(gutter)
+                    .pr_2()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .when(with_leading_controls, |row| {
+                        row.child(self.toolbar_leading(window, cx))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.foreground)
+                            .child(filter_title),
+                    )
+                    .child(
+                        div()
+                            .id("middle-new-note")
+                            .a11y_button("New Note")
+                            .size(px(26.))
+                            .rounded(radius::FULL)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(colors.accent))
+                            .tooltip(crate::ui::components::tooltip("New Note (⌘N)"))
+                            .on_click(cx.listener(|this, _, _, cx| this.new_freehand_note(cx)))
+                            .child(
+                                svg()
+                                    .path("editor/PlusIcon.svg")
+                                    .size(px(15.))
+                                    .text_color(colors.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("middle-record-note")
+                            .a11y_button("Start Recording")
+                            .size(px(26.))
+                            .rounded(radius::FULL)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(colors.accent))
+                            .tooltip(crate::ui::components::tooltip("New Recording (⇧⌘N)"))
+                            .on_click(cx.listener(|this, _, _, cx| this.new_recording(cx)))
+                            .child(
+                                svg()
+                                    .path("product/Mic01Icon.svg")
+                                    .size(px(14.))
+                                    .text_color(colors.muted_foreground),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .pb_2()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .id("middle-search-trigger")
+                            .a11y_button("Search notes and transcripts")
+                            .h(px(30.))
+                            .px_2()
+                            .rounded(radius::FULL)
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.card)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(colors.accent.opacity(0.45)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.show_picker(window, cx)
+                            }))
+                            .child(
+                                svg()
+                                    .path("Search01Icon.svg")
+                                    .size(px(13.))
+                                    .flex_shrink_0()
+                                    .text_color(colors.muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child("Search notes & transcripts…"),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(11.))
+                                    .text_color(colors.muted_foreground.opacity(0.75))
+                                    .child("⌘K"),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .px_1()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(self.library.clone()),
+            )
     }
 }
 
@@ -563,6 +921,7 @@ impl Render for WorkspaceView {
             self.note
                 .update(cx, |note, cx| note.set_bottom_inset(inset, cx));
         }
+        let mic_banner = self.smart_agenda_detection_banner(window, cx);
         let surface = div()
             .flex_1()
             .min_w_0()
@@ -586,6 +945,7 @@ impl Render for WorkspaceView {
                         .border_color(colors.border)
                 },
             )
+            .children(mic_banner)
             .children(top_row)
             .children(title_row_under.map(|row| row.absolute().top_0().left_0().right_0()))
             .child(
@@ -603,7 +963,28 @@ impl Render for WorkspaceView {
                     )
                     .when(self.route_content.is_none(), |view| match &route {
                         _ if contacts.is_some() => view.child(contacts.clone().unwrap()),
-                        Route::Session(_) => view.child(self.note.clone()),
+                        Route::Session(_) => {
+                            if self.shows_three_pane_list(window, cx) {
+                                let middle = self.middle_notes_column(!column, window, cx);
+                                view.child(
+                                    div()
+                                        .size_full()
+                                        .flex()
+                                        .min_h_0()
+                                        .child(middle)
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h_full()
+                                                .child(self.note.clone()),
+                                        ),
+                                )
+                            } else {
+                                view.child(self.note.clone())
+                            }
+                        }
+                        Route::ActionItems => view.child(self.action_items.clone()),
                         Route::Calendar => view.child(self.calendar.clone()),
                         Route::Templates => view.child(self.templates.clone()),
                         Route::Folders | Route::Folder(_) => view.child(self.folders.clone()),
@@ -686,6 +1067,7 @@ impl Render for WorkspaceView {
                     && !crate::ui::a11y::is_window_input_blocked(window, cx),
                 |view| view.key_context(KEY_CONTEXT),
             )
+            .on_action(cx.listener(|this, _: &NewNote, _, cx| this.new_freehand_note(cx)))
             .on_action(cx.listener(|this, _: &NewRecording, _, cx| this.new_recording(cx)))
             .on_action(cx.listener(|this, _: &OpenPicker, window, cx| this.show_picker(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChat, window, cx| {

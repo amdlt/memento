@@ -329,6 +329,7 @@ struct ChannelLabels {
     speaker_count: usize,
     identified: usize,
     shared_mic: bool,
+    speakers: Vec<anlg_pyannote_local::DiarizedSpeaker>,
 }
 
 #[derive(Debug, Default)]
@@ -336,6 +337,7 @@ struct DiarizationSummary {
     channel_speakers: Vec<(usize, usize)>,
     identified: usize,
     shared_mic: bool,
+    speakers: Vec<serde_json::Value>,
 }
 
 fn apply_labels(response: &mut batch::Response, labels: &[ChannelLabels]) -> DiarizationSummary {
@@ -357,6 +359,25 @@ fn apply_labels(response: &mut batch::Response, labels: &[ChannelLabels]) -> Dia
                 }
             }
         }
+        let effective_channel = if share_mic {
+            SHARED_MIC_CHANNEL
+        } else {
+            channel
+                .alternatives
+                .first()
+                .and_then(|alt| alt.words.first())
+                .map(|w| w.channel)
+                .unwrap_or_else(|| i32::try_from(channel_labels.index).unwrap_or(1))
+        };
+        for speaker in &channel_labels.speakers {
+            summary.speakers.push(serde_json::json!({
+                "channel": effective_channel,
+                "speaker_index": speaker.index,
+                "centroid": speaker.centroid,
+                "matched_human_id": speaker.identity.as_ref().map(|identity| &identity.id),
+                "score": speaker.identity.as_ref().map(|identity| identity.score),
+            }));
+        }
         summary
             .channel_speakers
             .push((channel_labels.index, channel_labels.speaker_count));
@@ -372,6 +393,7 @@ fn apply_labels(response: &mut batch::Response, labels: &[ChannelLabels]) -> Dia
                 "channel_speakers": summary.channel_speakers,
                 "identified": summary.identified,
                 "shared_mic": summary.shared_mic,
+                "speakers": summary.speakers,
             }),
         );
     }
@@ -499,6 +521,7 @@ fn diarize_channels(
                 .filter(|speaker| speaker.identity.is_some())
                 .count(),
             shared_mic: in_person && channel.index == 0 && transcript_channels == 2,
+            speakers: diarization.speakers,
         });
     }
     Ok(labels)

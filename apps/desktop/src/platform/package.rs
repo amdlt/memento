@@ -39,7 +39,7 @@ impl AppIds {
             None => Self {
                 app_user_model_id: SANDBOX_ID,
                 window_class: SANDBOX_ID,
-                name: "Anarlog GPUI",
+                name: "Memento",
             },
         }
     }

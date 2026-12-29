@@ -462,14 +462,16 @@ impl MeetingAutomation {
             return;
         };
         self.offered = true;
-        if automatic {
-            cx.emit(Request::AskToRecord { key, app });
-        } else {
-            self.ask_to_record(key, app, cx);
-        }
+        cx.emit(Request::AskToRecord { key, app });
     }
 
-    pub(crate) fn ask_to_record(&mut self, key: String, app: MicApp, cx: &mut Context<Self>) {
+    pub(crate) fn ask_to_record_with_agenda(
+        &mut self,
+        key: String,
+        app: MicApp,
+        open_agenda: Option<(SessionId, String)>,
+        cx: &mut Context<Self>,
+    ) {
         let detected = vec![app];
         let ignorable = apps::ignorable(&detected);
         self.prompting = true;
@@ -484,10 +486,11 @@ impl MeetingAutomation {
             };
             let notification = cx
                 .background_spawn(async move {
-                    notify::mic_detected(
+                    notify::mic_detected_with_agenda(
                         key,
                         &detected,
                         nearby.as_ref(),
+                        open_agenda.as_ref(),
                         apps::notification_icons().as_deref(),
                     )
                 })
@@ -626,6 +629,13 @@ impl MeetingAutomation {
                 session,
                 listen: false,
             }),
+            Step::RecordIntoSession { session, triggers } => {
+                self.bind_triggers(&session, triggers, cx);
+                cx.emit(Request::OpenSession {
+                    session,
+                    listen: true,
+                });
+            }
             Step::TeamSettings => cx.emit(Request::OpenSettings("team")),
             Step::Ignore(ids) => self.ignore_apps(ids, cx),
             Step::OpenMeeting(event) => self.open_meeting(event, cx),

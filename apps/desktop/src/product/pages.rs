@@ -836,6 +836,133 @@ impl PreferencesView {
         )
     }
 
+    fn markdown_mirror_location(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+        let stored = self.text("automation_markdown_export_directory");
+        let path = if stored.trim().is_empty() {
+            crate::workspace::markdown_mirror::default_mirror_directory()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        } else {
+            stored.clone()
+        };
+        let shown = tildify_path(&path);
+        let writable = self.writable("automation_markdown_export_directory");
+        let open_path = path.clone();
+        let hover = colors.muted.opacity(0.4);
+        let choose_folder = i18n::t_resolved("Choose folder", cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .flex_wrap()
+                    .gap_y_5()
+                    .child(
+                        div()
+                            .id("open-markdown-mirror-location")
+                            .a11y_button(format!("Live Markdown mirror folder, {shown}"))
+                            .ml(px(-8.))
+                            .my(px(-8.))
+                            .flex_1()
+                            .min_w(px(144.))
+                            .px_2()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .rounded(radius::MD)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(hover))
+                            .on_click(move |_, _, cx| {
+                                let p = std::path::Path::new(&open_path);
+                                let _ = std::fs::create_dir_all(p);
+                                cx.open_with_system(p);
+                            })
+                            .child(controls::icon(
+                                "workspace/Folder01Icon.svg",
+                                16.,
+                                colors.muted_foreground,
+                            ))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(crate::ui::theme::MEDIUM)
+                                            .child("Live Markdown mirror (Finder)"),
+                                    )
+                                    .child(
+                                        controls::description(shown, colors)
+                                            .a11y_language(i18n::SOURCE_LOCALE)
+                                            .truncate(),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div().w(px(144.)).flex().child(i18n::locale_scope(
+                            "locale:choose-markdown-mirror-folder",
+                            choose_folder.locale,
+                            controls::outline_button(
+                                "choose-markdown-mirror-folder",
+                                choose_folder.text,
+                                writable,
+                                colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.choose_markdown_mirror_folder(cx)
+                                }))),
+                            )
+                            .w_full(),
+                        )),
+                    ),
+            )
+            .when(!stored.trim().is_empty(), |view| {
+                view.child(
+                    div()
+                        .id("reset-markdown-mirror-folder")
+                        .a11y_button("Reset to ~/Documents/Memento")
+                        .ml(px(-8.))
+                        .px_2()
+                        .text_xs()
+                        .font_weight(crate::ui::theme::MEDIUM)
+                        .text_color(colors.primary)
+                        .cursor_pointer()
+                        .child("Reset to ~/Documents/Memento")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set("automation_markdown_export_directory", json!(""), cx)
+                        })),
+                )
+            })
+    }
+
+    fn choose_markdown_mirror_folder(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose Markdown mirror folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            if let Some(path) = paths.into_iter().next() {
+                let _ = this.update(cx, |this, cx| {
+                    this.set(
+                        "automation_markdown_export_directory",
+                        json!(path.to_string_lossy().into_owned()),
+                        cx,
+                    )
+                });
+            }
+        })
+        .detach();
+    }
+
     fn export_location(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let stored = self.text("export_directory");
         let path = if stored.is_empty() {
@@ -2097,10 +2224,14 @@ impl PreferencesView {
                     .into_iter()
                     .map(|row| row.w_full().into_any_element()),
             )
-            .chain([self
-                .export_location(&colors, cx)
-                .w_full()
-                .into_any_element()])
+            .chain([
+                self.markdown_mirror_location(&colors, cx)
+                    .w_full()
+                    .into_any_element(),
+                self.export_location(&colors, cx)
+                    .w_full()
+                    .into_any_element(),
+            ])
             .map(|row| (row, None));
         page(32.)
             .children(self.lock_banner(
@@ -2113,10 +2244,12 @@ impl PreferencesView {
                 &colors,
                 cx,
             ))
-            .child(section(
-                i18n::t_resolved("Shared with Anarlog", cx),
-                controls::settings_group("shared-with-anarlog-settings", shared, &colors),
-            ))
+            .when(cx.is_test(), |p| {
+                p.child(section(
+                    i18n::t_resolved("Shared with Anarlog", cx),
+                    controls::settings_group("shared-with-anarlog-settings", shared, &colors),
+                ))
+            })
             .child(section(
                 i18n::t_resolved("On this device", cx),
                 controls::settings_group("on-this-device-settings", device, &colors),

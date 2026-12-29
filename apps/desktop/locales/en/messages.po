@@ -8189,3 +8189,7 @@ msgstr "open this note"
 #: src/application/lock.rs
 msgid "show this note's folder"
 msgstr "show this note's folder"
+
+#: src/workspace/navigation.rs
+msgid "Open Action Items"
+msgstr "Open Action Items"

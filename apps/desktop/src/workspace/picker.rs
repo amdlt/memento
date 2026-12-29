@@ -21,7 +21,7 @@ use super::{
 use crate::shipping_store::{DESKTOP, RECENTLY_OPENED_SESSIONS};
 use crate::ui::a11y::Accessible;
 use crate::{
-    product::account,
+    meeting::store::TranscriptStore,
     ui::{
         heading_script,
         input::{InputEvent, TextInput},
@@ -114,6 +114,10 @@ const RECENT_KEY: &str = "gpui_recent_sessions";
 #[derive(Clone)]
 pub enum PickerEvent {
     Open(Route, bool),
+    OpenTranscript {
+        session: SessionId,
+        timestamp_ms: Option<i64>,
+    },
     Dismiss,
 }
 
@@ -122,6 +126,7 @@ pub struct NotePicker {
     input: Entity<TextInput>,
     notes: Arc<[Note]>,
     entities: Arc<[search::Entity]>,
+    full_text: Arc<[search::FullTextHit]>,
     recent: VecDeque<SessionId>,
     shipping: Option<Arc<StoreJson>>,
     restored: bool,
@@ -133,6 +138,8 @@ pub struct NotePicker {
     offset: Pixels,
     generation: Generation,
     cancel: CancellationToken,
+    full_text_cancel: CancellationToken,
+    full_text_generation: u64,
     search_task: Option<Task<()>>,
     _subscription: Subscription,
     _locale_subscription: Subscription,
@@ -172,6 +179,7 @@ impl NotePicker {
             input,
             notes: Arc::from([]),
             entities: Arc::from([]),
+            full_text: Arc::from([]),
             recent: VecDeque::new(),
             shipping: crate::shipping_store::ShippingStore::get(cx),
             restored: false,
@@ -183,6 +191,8 @@ impl NotePicker {
             offset: px(0.),
             generation: Generation::default(),
             cancel: CancellationToken::new(),
+            full_text_cancel: CancellationToken::new(),
+            full_text_generation: 0,
             search_task: None,
             _subscription: subscription,
             _locale_subscription: locale_subscription,
@@ -193,10 +203,12 @@ impl NotePicker {
 
     pub fn set_viewer(&mut self, viewer: Option<Arc<str>>, cx: &mut Context<Self>) {
         self.cancel.cancel();
+        self.full_text_cancel.cancel();
         self.generation.advance();
         self.viewer = viewer;
         self.notes = Arc::from([]);
         self.entities = Arc::from([]);
+        self.full_text = Arc::from([]);
         self.refilter(true, cx);
     }
 
@@ -221,6 +233,9 @@ impl NotePicker {
     ) {
         self.offset = offset;
         self.active = active;
+        self.full_text_cancel.cancel();
+        self.full_text = Arc::from([]);
+        let _ = self.runtime.sync_search();
         self.input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
         self.input.focus_handle(cx).focus(window, cx);
@@ -309,12 +324,21 @@ impl NotePicker {
     }
 
     fn refilter(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let query_text = self.input.read(cx).buffer.text.clone();
+        let trimmed = query_text.trim().to_owned();
+        if !keep {
+            self.full_text_cancel.cancel();
+            self.full_text_cancel = CancellationToken::new();
+            self.full_text = Arc::from([]);
+        }
         let recent = self.recent.iter().cloned().collect::<Vec<_>>();
-        let rows = search::rows_for_locale(
+        let rows = search::memento_rows_for_locale(
             &self.notes,
             &self.entities,
             &recent,
-            &self.input.read(cx).buffer.text,
+            &self.full_text,
+            self.viewer.is_none(),
+            &query_text,
             crate::i18n::current_locale(cx),
         );
         let key = self
@@ -330,47 +354,30 @@ impl NotePicker {
             self.list.splice(0..old, self.rows.len());
         } else {
             self.list.reset(self.rows.len());
-            let has_query = !self.input.read(cx).buffer.text.trim().is_empty();
-            if has_query {
+            if trimmed.chars().count() >= 2 {
+                self.full_text_generation = self.full_text_generation.wrapping_add(1);
+                let generation = self.full_text_generation;
+                let cancel = self.full_text_cancel.clone();
+                let runtime = self.runtime.clone();
                 self.search_task = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor()
-                        .timer(Duration::from_millis(300))
+                        .timer(Duration::from_millis(60))
                         .await;
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    let hits = resolve_full_text_hits(runtime, trimmed, cancel.clone()).await;
+                    if cancel.is_cancelled() {
+                        return;
+                    }
                     let _ = this.update(cx, |this, cx| {
-                        if this.input.read(cx).buffer.text.trim().is_empty() {
+                        if this.full_text_generation != generation {
                             return;
                         }
-                        let mut result_count = 0usize;
-                        let mut entity_types = std::collections::BTreeSet::new();
-                        for row in &this.rows {
-                            match row {
-                                Row::Page(_) => {
-                                    result_count += 1;
-                                    entity_types.insert("page");
-                                }
-                                Row::Note { note, .. } => {
-                                    result_count += 1;
-                                    entity_types.insert(match note.route {
-                                        Route::SharedSession(_) => "shared_session",
-                                        _ => "session",
-                                    });
-                                }
-                                Row::Entity(entity) => {
-                                    result_count += 1;
-                                    entity_types.insert(entity.kind.key());
-                                }
-                                Row::Heading { .. } | Row::Gap => {}
-                            }
+                        if !hits.is_empty() {
+                            this.full_text = hits.into();
+                            this.refilter(true, cx);
                         }
-                        let entity_types: Vec<&'static str> = entity_types.into_iter().collect();
-                        crate::telemetry::track(
-                            "search_performed",
-                            &[
-                                ("entry_point", json!("open_note_dialog")),
-                                ("result_count", json!(result_count)),
-                                ("entity_types", json!(entity_types)),
-                            ],
-                        );
                     });
                 }));
             } else {
@@ -392,27 +399,19 @@ impl NotePicker {
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
-        if let Some(row) = self.selected.and_then(|index| self.rows.get(index))
-            && let Some((route, new_tab)) = row.destination()
+        let Some(row) = self.selected.and_then(|index| self.rows.get(index)).cloned() else {
+            return;
+        };
+        if let Row::FullText(hit) = &row
+            && hit.source == search::HitSource::Transcript
         {
-            let result_type = match row {
-                Row::Page(_) => "page",
-                Row::Note { note, .. } => match note.route {
-                    Route::SharedSession(_) => "shared_session",
-                    _ => "session",
-                },
-                Row::Entity(entity) => entity.kind.key(),
-                Row::Heading { .. } | Row::Gap => "unknown",
-            };
-            let had_query = !self.input.read(cx).buffer.text.trim().is_empty();
-            crate::telemetry::track(
-                "search_result_opened",
-                &[
-                    ("entry_point", json!("open_note_dialog")),
-                    ("result_type", json!(result_type)),
-                    ("had_query", json!(had_query)),
-                ],
-            );
+            cx.emit(PickerEvent::OpenTranscript {
+                session: hit.session_id.clone(),
+                timestamp_ms: hit.timestamp_ms,
+            });
+            return;
+        }
+        if let Some((route, new_tab)) = row.destination() {
             cx.emit(PickerEvent::Open(route, new_tab));
         }
     }
@@ -481,6 +480,93 @@ impl NotePicker {
                         .into_any_element();
                 }
                 Row::Gap => return div().h(px(6.)).into_any_element(),
+                Row::FullText(hit) => {
+                    let (note_title, locale) = if hit.title.is_empty() {
+                        let untitled = crate::i18n::t_resolved("Untitled", cx);
+                        (SharedString::new_static(untitled.text), untitled.locale)
+                    } else {
+                        (hit.title.clone().into(), crate::i18n::SOURCE_LOCALE)
+                    };
+                    let badge = SharedString::from(hit.badge());
+                    let snippet = (!hit.snippet.is_empty()).then(|| SharedString::from(hit.snippet.clone()));
+                    let icon_path = match hit.source {
+                        search::HitSource::Transcript => "product/AudioWaveformIcon.svg",
+                        search::HitSource::Summary => "product/SparkleIcon.svg",
+                        search::HitSource::Note => "workspace/FileTextIcon.svg",
+                    };
+                    return div()
+                        .id(index)
+                        .a11y_option(
+                            SharedString::from(format!("{note_title}, {badge}")),
+                            self.selected == Some(index),
+                        )
+                        .a11y_language(locale)
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px_3()
+                        .py(px(8.))
+                        .rounded(radius::LG)
+                        .cursor_pointer()
+                        .when(self.selected == Some(index), |view| {
+                            view.bg(colors.accent.opacity(0.6))
+                        })
+                        .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                            if this.selected != Some(index) {
+                                this.selected = Some(index);
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.selected = Some(index);
+                            this.choose(cx);
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .text_size(px(14.))
+                                .line_height(px(20.))
+                                .text_color(colors.foreground)
+                                .child(
+                                    svg()
+                                        .path(icon_path)
+                                        .size(px(16.))
+                                        .flex_shrink_0()
+                                        .text_color(muted),
+                                )
+                                .child(div().min_w_0().truncate().child(note_title))
+                                .child(
+                                    div()
+                                        .ml_auto()
+                                        .flex_shrink_0()
+                                        .px(px(6.))
+                                        .py(px(1.))
+                                        .rounded(radius::SM)
+                                        .bg(colors.muted)
+                                        .text_size(px(11.))
+                                        .line_height(px(16.))
+                                        .text_color(muted)
+                                        .child(badge),
+                                ),
+                        )
+                        .when_some(snippet, |view, snippet| {
+                            view.child(
+                                div()
+                                    .pl(px(28.))
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .text_color(muted)
+                                    .child(snippet),
+                            )
+                        })
+                        .into_any_element();
+                }
                 Row::Page(page) => {
                     let page_label = crate::i18n::t_resolved(page.label, cx);
                     (
@@ -488,7 +574,7 @@ impl NotePicker {
                         SharedString::new_static(page_label.text),
                         page_label.locale,
                         search::hint(*page).map(|hint| crate::i18n::t_shared(hint, cx)),
-                        account::locked(page.id, page.requires_pro, &account::current(cx)),
+                        false,
                     )
                 }
                 Row::Note { note, .. } => {
@@ -736,9 +822,265 @@ fn tracked(text: &str, size: f32, window: &Window) -> Vec<gpui::Div> {
 fn row_height(row: &Row) -> f32 {
     match row {
         Row::Heading { separator, .. } => 28. + if *separator { 13. } else { 0. },
+        Row::FullText(hit) => {
+            if hit.snippet.is_empty() {
+                40.
+            } else {
+                56.
+            }
+        }
         Row::Page(_) | Row::Note { .. } | Row::Entity(_) => 40.,
         Row::Gap => 6.,
     }
+}
+
+fn extract_plain_doc_text(body: &str, format: &str) -> String {
+    fn walk(value: &serde_json::Value, out: &mut String) {
+        if let Some(text) = value.get("text").and_then(serde_json::Value::as_str) {
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            out.push_str(text);
+        }
+        if let Some(children) = value.get("content").and_then(serde_json::Value::as_array) {
+            for child in children {
+                walk(child, out);
+            }
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+        }
+    }
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if format == "prosemirror_json" || trimmed.starts_with('{') {
+        if let Ok(doc) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            let mut out = String::new();
+            walk(&doc, &mut out);
+            return out.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+    }
+    trimmed.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn excerpt_around(text: &str, terms: &[String]) -> String {
+    let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    let lower = cleaned.to_lowercase();
+    let byte_pos = terms
+        .iter()
+        .filter(|term| !term.is_empty())
+        .filter_map(|term| lower.find(term.as_str()))
+        .min();
+    let chars: Vec<char> = cleaned.chars().collect();
+    if chars.len() <= 104 {
+        return cleaned;
+    }
+    let match_char = byte_pos
+        .map(|pos| lower[..pos.min(lower.len())].chars().count())
+        .unwrap_or(0);
+    let start = match_char.saturating_sub(32).min(chars.len().saturating_sub(96));
+    let end = (start + 96).min(chars.len());
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.extend(&chars[start..end]);
+    if end < chars.len() {
+        out.push('…');
+    }
+    out
+}
+
+async fn resolve_full_text_hits(
+    runtime: RuntimeHandle,
+    query: String,
+    cancel: CancellationToken,
+) -> Vec<search::FullTextHit> {
+    let req = desktop_runtime::SearchRequest {
+        query: query.clone(),
+        collection: None,
+        filters: desktop_runtime::SearchFilters {
+            doc_type: Some("session".into()),
+            ..Default::default()
+        },
+        limit: 15,
+        options: desktop_runtime::SearchOptions {
+            fuzzy: Some(true),
+            snippets: Some(true),
+            snippet_max_chars: Some(110),
+            ..Default::default()
+        },
+    };
+    let Ok(reply) = runtime.search(req, cancel.clone()) else {
+        return Vec::new();
+    };
+    let Ok(search_result) = reply.receive().await else {
+        return Vec::new();
+    };
+    if search_result.hits.is_empty() || cancel.is_cancelled() {
+        return Vec::new();
+    }
+    let terms: Vec<String> = query
+        .to_lowercase()
+        .split_whitespace()
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let matches_terms = |haystack: &str| -> bool {
+        if haystack.is_empty() || terms.is_empty() {
+            return false;
+        }
+        let lower = haystack.to_lowercase();
+        terms.iter().all(|term| lower.contains(term.as_str()))
+    };
+
+    let mut resolved = Vec::with_capacity(search_result.hits.len());
+    for hit in search_result.hits {
+        if cancel.is_cancelled() {
+            break;
+        }
+        if hit.document.doc_type != "session" {
+            continue;
+        }
+        let session_id = SessionId(hit.document.id.clone().into());
+        let sid_for_db = session_id.clone();
+        let docs_reply = runtime.read(cancel.clone(), move |services| async move {
+            let title_row = services
+                .executor
+                .execute(
+                    "SELECT title FROM sessions WHERE id = ? AND deleted_at IS NULL LIMIT 1".into(),
+                    vec![json!(sid_for_db)],
+                )
+                .await
+                .map_err(failure)?;
+            let Some(first) = title_row.first() else {
+                return Ok(None);
+            };
+            let title = first["title"].as_str().unwrap_or_default().to_owned();
+            let docs = services
+                .executor
+                .execute(
+                    "SELECT kind, body, body_format FROM session_documents
+                     WHERE session_id = ? AND deleted_at IS NULL
+                       AND kind IN ('summary', 'template_output', 'note')
+                     ORDER BY CASE WHEN kind IN ('summary', 'template_output') THEN 0 ELSE 1 END, sort_order, created_at"
+                        .into(),
+                    vec![json!(sid_for_db)],
+                )
+                .await
+                .map_err(failure)?;
+            Ok(Some((title, docs)))
+        });
+        let Ok(docs_reply) = docs_reply else {
+            continue;
+        };
+        let Ok(Some((title, docs))) = docs_reply.receive().await else {
+            continue;
+        };
+
+        let mut summary_texts = Vec::new();
+        let mut note_texts = Vec::new();
+        for doc in &docs {
+            let kind = doc["kind"].as_str().unwrap_or_default();
+            let body = doc["body"].as_str().unwrap_or_default();
+            let fmt = doc["body_format"].as_str().unwrap_or_default();
+            let plain = extract_plain_doc_text(body, fmt);
+            if plain.is_empty() {
+                continue;
+            }
+            if matches!(kind, "summary" | "template_output") {
+                summary_texts.push(plain);
+            } else if kind == "note" {
+                note_texts.push(plain);
+            }
+        }
+
+        if let Some(matched_summary) = summary_texts.iter().find(|t| matches_terms(t)) {
+            resolved.push(search::FullTextHit {
+                session_id,
+                title: title.into(),
+                snippet: excerpt_around(matched_summary, &terms).into(),
+                source: search::HitSource::Summary,
+                speaker: None,
+                timestamp_ms: None,
+            });
+            continue;
+        }
+
+        if let Some(matched_note) = note_texts.iter().find(|t| matches_terms(t)) {
+            resolved.push(search::FullTextHit {
+                session_id,
+                title: title.into(),
+                snippet: excerpt_around(matched_note, &terms).into(),
+                source: search::HitSource::Note,
+                speaker: None,
+                timestamp_ms: None,
+            });
+            continue;
+        }
+
+        let transcript_hit = match TranscriptStore(runtime.clone()).load(session_id.clone(), cancel.clone()) {
+            Ok(reply) => reply.receive().await.ok().and_then(|loaded| {
+                loaded
+                    .segments
+                    .iter()
+                    .find(|seg| matches_terms(&seg.text))
+                    .or_else(|| {
+                        loaded.segments.iter().find(|seg| {
+                            let lower = seg.text.to_lowercase();
+                            terms.iter().any(|t| lower.contains(t.as_str()))
+                        })
+                    })
+                    .map(|seg| {
+                        (
+                            (!seg.speaker_label.trim().is_empty())
+                                .then(|| Arc::<str>::from(seg.speaker_label.trim())),
+                            Some(seg.start_ms),
+                            excerpt_around(&seg.text, &terms),
+                        )
+                    })
+            }),
+            Err(_) => None,
+        };
+
+        if let Some((speaker, timestamp_ms, snippet)) = transcript_hit {
+            resolved.push(search::FullTextHit {
+                session_id,
+                title: title.into(),
+                snippet: snippet.into(),
+                source: search::HitSource::Transcript,
+                speaker,
+                timestamp_ms,
+            });
+            continue;
+        }
+
+        let fallback_snippet = hit
+            .content_snippet
+            .as_ref()
+            .map(|s| s.fragment.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_default();
+        let fallback_source = if !summary_texts.is_empty() {
+            search::HitSource::Summary
+        } else {
+            search::HitSource::Note
+        };
+        resolved.push(search::FullTextHit {
+            session_id,
+            title: title.into(),
+            snippet: fallback_snippet.into(),
+            source: fallback_source,
+            speaker: None,
+            timestamp_ms: None,
+        });
+    }
+    resolved
 }
 
 pub(super) fn load_recent(
@@ -800,6 +1142,7 @@ pub(super) fn save_recent(
 impl Drop for NotePicker {
     fn drop(&mut self) {
         self.cancel.cancel();
+        self.full_text_cancel.cancel();
     }
 }
 
@@ -898,6 +1241,11 @@ impl Render for NotePicker {
                 crate::i18n::t_shared("Untitled", cx)
             } else {
                 SharedString::from(note.title.clone())
+            }),
+            Row::FullText(hit) => Some(if hit.title.is_empty() {
+                crate::i18n::t_shared("Untitled", cx)
+            } else {
+                SharedString::from(hit.title.clone())
             }),
             Row::Entity(entity) => Some(SharedString::from(entity.spoken_label())),
             _ => None,

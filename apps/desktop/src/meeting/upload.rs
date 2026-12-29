@@ -179,7 +179,8 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                         num_speakers: (speakers > 1).then_some(speakers),
                         min_speakers: None,
                         max_speakers: None,
-                        known_speakers: Vec::new(),
+                        known_speakers: super::voiceprints::load_known_speakers(&services.runtime)
+                            .await,
                     };
                     let batch = Arc::new(Batch {
                         cancellation: cancellation.clone(),
@@ -732,6 +733,8 @@ pub async fn transcribe(
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
+    super::voiceprints::persist_session_diarization(runtime, &session, &output.response.metadata)
+        .await;
     let provider_for_event = output.provider.clone();
     let coverage = crate::telemetry::coverage_properties(output.coverage);
     let (words, hints) = stored_words(&output.response, &output.provider);

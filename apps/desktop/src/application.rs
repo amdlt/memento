@@ -229,6 +229,11 @@ impl ApplicationView {
             }),
             cx.subscribe(&summary_jobs, |this, _, event, cx| {
                 if let crate::workspace::SummaryEvent::Completed { session, title, .. } = event {
+                    crate::workspace::markdown_mirror::trigger_live_mirror(
+                        &this.runtime,
+                        session.clone(),
+                        cx.is_test(),
+                    );
                     this.summary_completed(session.clone(), title, cx);
                 }
             }),
@@ -4839,7 +4844,7 @@ mod attachment_pause_tests {
             let app = start_pause_test_app(cx);
             let capture = install_capture(&app, None, cx);
             block_on(app.runtime.submit(|services| async move {
-                services.executor.execute("INSERT INTO app_settings (id, value_json) VALUES ('mic_active_threshold', '1')".into(), vec![])
+                services.executor.execute("INSERT INTO app_settings (id, value_json) VALUES ('mic_active_threshold', '1'), ('auto_start_open_note', 'true'), ('auto_start_scheduled_meetings', 'true')".into(), vec![])
                     .await.map_err(crate::meeting::model::failure)
             }).unwrap().receive()).unwrap();
             let window = cx.read(|cx| app.app_entity.read(cx).window);
@@ -4918,7 +4923,7 @@ mod attachment_pause_tests {
             let mic = detect(&platform, "zoom", cx);
             gauge(&mut visual);
             block_on(app.runtime.submit(|services| async move {
-                services.executor.execute("INSERT INTO app_settings (id, value_json) VALUES ('auto_start_open_note', 'false')".into(), vec![])
+                services.executor.execute("INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('auto_start_open_note', 'false')".into(), vec![])
                     .await.map_err(crate::meeting::model::failure)
             }).unwrap().receive()).unwrap();
             wait_until(cx.executor(), "dismissed recording countdown", || {

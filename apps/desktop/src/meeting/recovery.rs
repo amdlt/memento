@@ -2426,6 +2426,12 @@ impl Recovery {
             })??,
         };
         self.check(generation)?;
+        super::voiceprints::persist_session_diarization(
+            &store.0,
+            &session,
+            &output.response.metadata,
+        )
+        .await;
         let coverage = output.coverage;
         let mut words = Vec::new();
         let mut hints = Vec::new();

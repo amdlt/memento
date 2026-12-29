@@ -1602,7 +1602,7 @@ impl NoteView {
             .unwrap_or_default()
     }
 
-    fn choose_template(&mut self, template: Option<Arc<str>>, cx: &mut Context<Self>) {
+    pub(super) fn choose_template(&mut self, template: Option<Arc<str>>, cx: &mut Context<Self>) {
         self.picker = None;
         if let Some(NoteTabTarget(document)) = self.active_summary_document() {
             self.generate_summary(document, Some(template.map(|id| id.to_string())), cx);
@@ -1620,6 +1620,9 @@ impl NoteView {
                     .any(|summary| summary.id.0 == id)
                     .then_some(DocumentId(id)),
             )),
+            _ if self.details.has_transcript && self.mode == SessionMode::Inactive => Some(
+                NoteTabTarget(self.details.summaries.first().map(|s| s.id.clone())),
+            ),
             _ => None,
         }
     }

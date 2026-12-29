@@ -96,6 +96,34 @@ mod tests {
     "
     );
 
+    tpl_snapshot!(
+        test_macro_transcripts_with_timestamps,
+        TestTranscripts {
+            transcripts: vec![Transcript {
+                segments: vec![
+                    Segment {
+                        speaker: "Alice".to_string(),
+                        text: "First meeting".to_string(),
+                        start_ms: Some(5_000),
+                    },
+                    Segment {
+                        speaker: "Marie".to_string(),
+                        text: "Term sheet agreed".to_string(),
+                        start_ms: Some(858_000),
+                    },
+                ],
+                started_at: None,
+                ended_at: None,
+                now_ms: None,
+            }],
+        },
+        @"
+
+    [00:05] Alice: First meeting
+    [14:18] Marie: Term sheet agreed
+    "
+    );
+
     #[derive(Template)]
     #[template(
         source = r#"{%- import "_macros.jinja" as macros -%}{{ macros::participants(participants=participants) }}"#,

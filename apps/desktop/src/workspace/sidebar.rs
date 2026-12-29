@@ -9,8 +9,9 @@ use super::{
     folders,
     navigation::Route,
     resource_list::Glyph,
-    shell::{Navigate, WorkspaceAction, WorkspaceView},
+    shell::{Navigate, SidebarFilter, WorkspaceAction, WorkspaceView},
 };
+use crate::chat::state::ChatEvent;
 use crate::ui::a11y::Accessible;
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, radius, theme};
@@ -429,6 +430,9 @@ impl WorkspaceView {
         let colors = theme(window);
         let label = crate::i18n::t_resolved("Workspace", cx);
         let folders = crate::i18n::t_resolved("Folders", cx);
+        let on_notes = matches!(route, Route::Home | Route::Session(_));
+        let filter = self.sidebar_filter;
+        let chat_open = self.chat.read(cx).is_open();
         div()
             .id("navigation")
             .a11y_group(gpui::Role::Navigation, label.text)
@@ -439,13 +443,123 @@ impl WorkspaceView {
             .flex_col()
             .child(
                 div()
+                    .id("navigation-quick-actions")
+                    .flex_shrink_0()
+                    .px_2()
+                    .pt_1()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        self.quick_action_row(
+                            "nav-new-note",
+                            "New Note",
+                            Some("⌘N"),
+                            "editor/PlusIcon.svg",
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.new_freehand_note(cx))),
+                    )
+                    .child(
+                        self.quick_action_row(
+                            "nav-search",
+                            "Search",
+                            Some("⌘K"),
+                            "Search01Icon.svg",
+                            self.picker_open,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.show_picker(window, cx))),
+                    )
+                    .child(
+                        self.quick_action_row(
+                            "nav-all-notes",
+                            "All Notes",
+                            None,
+                            "workspace/FileTextIcon.svg",
+                            on_notes && filter == SidebarFilter::AllNotes,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.select_sidebar_filter(SidebarFilter::AllNotes, cx)
+                        })),
+                    )
+                    .child(
+                        self.quick_action_row(
+                            "nav-inbox",
+                            "Inbox",
+                            None,
+                            "workspace/Folder01Icon.svg",
+                            on_notes && filter == SidebarFilter::Inbox,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.select_sidebar_filter(SidebarFilter::Inbox, cx)
+                        })),
+                    )
+                    .child(
+                        self.quick_action_row(
+                            "nav-pinned",
+                            "Pinned",
+                            None,
+                            "workspace/Home03Icon.svg",
+                            on_notes && filter == SidebarFilter::Pinned,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.select_sidebar_filter(SidebarFilter::Pinned, cx)
+                        })),
+                    )
+                    .child(
+                        self.quick_action_row(
+                            "nav-action-items",
+                            "Open Action Items",
+                            None,
+                            "editor/CheckmarkCircle02Icon.svg",
+                            matches!(route, Route::ActionItems),
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(Navigate::Open(Route::ActionItems, false), cx)
+                        })),
+                    )
+                    .child(
+                        self.quick_action_row(
+                            "nav-ask-notes",
+                            "Ask My Notes",
+                            Some("⌘J"),
+                            "product/SparkleIcon.svg",
+                            chat_open,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.chat
+                                .update(cx, |chat, cx| chat.event(ChatEvent::Toggle, window, cx))
+                        })),
+                    ),
+            )
+            .child(
+                div()
+                    .px_4()
+                    .pt_2()
+                    .pb_1()
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .font(crate::ui::theme::heading_font())
+                    .text_color(colors.muted_foreground.opacity(0.65))
+                    .child("FOLDERS"),
+            )
+            .child(
+                div()
                     .id("navigation-destinations")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.sidebar_folders.scroll)
                     .px_2()
-                    .py_2()
+                    .pb_2()
                     .flex()
                     .flex_col()
                     .a11y_group(gpui::Role::List, folders.text)
@@ -455,20 +569,77 @@ impl WorkspaceView {
                     .children(self.folder_rows(route, window, cx)),
             )
             .child(
-                div().flex_shrink_0().px_2().py_2().child(
-                    self.nav_row(
-                        "nav-settings",
-                        "Settings",
-                        "product/Settings02Icon.svg",
-                        matches!(route, Route::Settings(_)),
-                        colors,
-                        cx,
+                div()
+                    .flex_shrink_0()
+                    .px_2()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        self.nav_row(
+                            "nav-templates",
+                            "Templates",
+                            "workspace/FileTextIcon.svg",
+                            matches!(route, Route::Templates),
+                            colors,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(Navigate::Open(Route::Templates, false), cx)
+                        })),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.navigate(Navigate::Open(Route::settings("app"), false), cx)
-                    })),
-                ),
+                    .child(
+                        self.nav_row(
+                            "nav-settings",
+                            "Settings",
+                            "product/Settings02Icon.svg",
+                            matches!(route, Route::Settings(_)),
+                            colors,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(Navigate::Open(Route::settings("app"), false), cx)
+                        })),
+                    ),
             )
+    }
+
+    fn quick_action_row(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        shortcut: Option<&'static str>,
+        icon: &'static str,
+        active: bool,
+        colors: Theme,
+    ) -> gpui::Stateful<gpui::Div> {
+        let tint = if active {
+            colors.foreground
+        } else {
+            colors.muted_foreground
+        };
+        nav_item(id, active, colors)
+            .group(id)
+            .a11y_row(label, active)
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(15.))
+                    .flex_shrink_0()
+                    .text_color(tint)
+                    .group_hover(id, |style| style.text_color(colors.foreground)),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .when_some(shortcut, |row, keys| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .text_color(colors.muted_foreground.opacity(0.7))
+                        .child(keys),
+                )
+            })
     }
 
     fn nav_row(
@@ -560,7 +731,8 @@ impl Render for TitleBarLeading {
         let control = self
             .0
             .update(cx, |workspace, cx| {
-                (!workspace.sidebar_expanded()).then(|| workspace.toolbar_leading(window, cx))
+                (!workspace.sidebar_expanded() && !workspace.shows_three_pane_list(window, cx))
+                    .then(|| workspace.toolbar_leading(window, cx))
             })
             .ok()
             .flatten();

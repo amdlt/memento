@@ -198,11 +198,59 @@ pub fn text_for_range(document: &Document, range: std::ops::Range<usize>) -> Edi
     Ok(output)
 }
 
+pub fn parse_timestamp_link_ms(href: &str) -> Option<i64> {
+    let raw = href.trim().strip_prefix("#t=")?;
+    if raw.is_empty() || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let parts: Vec<&str> = raw.split(':').collect();
+    match parts.as_slice() {
+        [mm, ss] => {
+            let mins: i64 = mm.parse().ok()?;
+            let secs: i64 = ss.parse().ok()?;
+            if mins < 0 || !(0..60).contains(&secs) {
+                return None;
+            }
+            Some((mins * 60 + secs) * 1_000)
+        }
+        [hh, mm, ss] => {
+            let hrs: i64 = hh.parse().ok()?;
+            let mins: i64 = mm.parse().ok()?;
+            let secs: i64 = ss.parse().ok()?;
+            if hrs < 0 || !(0..60).contains(&mins) || !(0..60).contains(&secs) {
+                return None;
+            }
+            Some((hrs * 3_600 + mins * 60 + secs) * 1_000)
+        }
+        _ => None,
+    }
+}
+
 pub fn openable_link(href: &str) -> bool {
+    if parse_timestamp_link_ms(href).is_some() {
+        return true;
+    }
     let lower = href.to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://"))
         && !href.chars().any(char::is_control)
         && href
             .split_once("://")
             .is_some_and(|(_, tail)| !tail.is_empty())
+}
+
+#[cfg(test)]
+mod timestamp_link_tests {
+    use super::*;
+
+    #[test]
+    fn parses_timestamp_source_chips_and_marks_them_openable() {
+        assert_eq!(parse_timestamp_link_ms("#t=14:18"), Some(858_000));
+        assert_eq!(parse_timestamp_link_ms("#t=00:05"), Some(5_000));
+        assert_eq!(parse_timestamp_link_ms("#t=01:02:03"), Some(3_723_000));
+        assert_eq!(parse_timestamp_link_ms("#t=14:99"), None);
+        assert_eq!(parse_timestamp_link_ms("#t="), None);
+        assert_eq!(parse_timestamp_link_ms("javascript:alert(1)"), None);
+        assert!(openable_link("#t=14:18"));
+        assert!(!openable_link("#other-anchor"));
+    }
 }

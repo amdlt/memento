@@ -317,15 +317,26 @@ impl ApplicationView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let onboarding = self
+            .product
+            .as_ref()
+            .is_some_and(|product| matches!(product.read(cx).route, ProductRoute::Onboarding));
+        let open_agenda = (!lock::is_gated(cx)
+            && !startup::is_active(cx)
+            && !onboarding
+            && !self.closing
+            && !self.writers_paused
+            && !self.drained)
+            .then(|| self.workspace.read(cx).open_unrecorded_agenda(cx))
+            .flatten();
+        if !self.automation.read(cx).prefs().auto_start_open_note() {
+            self.automation.update(cx, |automation, cx| {
+                automation.ask_to_record_with_agenda(key.to_owned(), app.clone(), open_agenda, cx)
+            });
+            return;
+        }
         let automation = self.automation.read(cx);
-        if NativeMenu::active(cx)
-            || lock::is_gated(cx)
-            || startup::is_active(cx)
-            || self
-                .product
-                .as_ref()
-                .is_some_and(|product| matches!(product.read(cx).route, ProductRoute::Onboarding))
-        {
+        if NativeMenu::active(cx) || lock::is_gated(cx) || startup::is_active(cx) || onboarding {
             return;
         }
         let Some(platform) = automation.reminder_platform(&app.id) else {
@@ -333,7 +344,7 @@ impl ApplicationView {
         };
         let Some(session) = self.visible_note(cx).filter(|_| window.is_visible()) else {
             self.automation.update(cx, |automation, cx| {
-                automation.ask_to_record(key.to_owned(), app.clone(), cx)
+                automation.ask_to_record_with_agenda(key.to_owned(), app.clone(), open_agenda, cx)
             });
             return;
         };

@@ -34,6 +34,7 @@ mod tests;
 pub mod tool_search;
 pub mod tools;
 pub mod upload;
+pub mod voiceprints;
 pub mod widgets;
 
 use capture::CaptureService;

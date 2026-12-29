@@ -1,3 +1,4 @@
+pub mod action_items;
 pub mod assets;
 pub mod automation_runner;
 pub mod automations;
@@ -17,6 +18,7 @@ mod format_examples;
 mod icon_picker;
 mod layout;
 mod library;
+pub mod markdown_mirror;
 pub mod mutations;
 pub mod navigation;
 mod note_lock;

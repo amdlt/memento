@@ -3,7 +3,7 @@ use std::sync::Arc;
 use desktop_runtime::SessionId;
 
 use super::navigation::Route;
-use crate::product::navigation::{PAGES, Page, former_labels, opens_workspace};
+use crate::product::navigation::{PAGES, Page, former_labels, is_memento_local_page, opens_workspace};
 
 pub const MAX_RECENT: usize = 10;
 const MAX_RECENT_DISPLAY: usize = 5;
@@ -163,6 +163,49 @@ fn push_jamo(out: &mut String, c: char) {
     out.push_str(keys);
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HitSource {
+    Note,
+    Summary,
+    Transcript,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FullTextHit {
+    pub session_id: SessionId,
+    pub title: Arc<str>,
+    pub snippet: Arc<str>,
+    pub source: HitSource,
+    pub speaker: Option<Arc<str>>,
+    pub timestamp_ms: Option<i64>,
+}
+
+impl FullTextHit {
+    pub fn badge(&self) -> String {
+        match self.source {
+            HitSource::Note => "[Note]".to_owned(),
+            HitSource::Summary => "[Summary]".to_owned(),
+            HitSource::Transcript => {
+                let time = self.timestamp_ms.map(|ms| {
+                    let secs = ms.max(0) / 1000;
+                    format!("{:02}:{:02}", secs / 60, secs % 60)
+                });
+                let speaker = self
+                    .speaker
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                match (speaker, time) {
+                    (Some(speaker), Some(time)) => format!("[Transcript · {speaker} @ {time}]"),
+                    (None, Some(time)) => format!("[Transcript @ {time}]"),
+                    (Some(speaker), None) => format!("[Transcript · {speaker}]"),
+                    (None, None) => "[Transcript]".to_owned(),
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Heading {
@@ -174,13 +217,17 @@ pub enum Row {
         note: Note,
         recent: bool,
     },
+    FullText(FullTextHit),
     Entity(Entity),
     Gap,
 }
 
 impl Row {
     pub fn selectable(&self) -> bool {
-        matches!(self, Self::Page(_) | Self::Note { .. } | Self::Entity(_))
+        matches!(
+            self,
+            Self::Page(_) | Self::Note { .. } | Self::FullText(_) | Self::Entity(_)
+        )
     }
 
     pub fn key(&self) -> Option<String> {
@@ -192,6 +239,7 @@ impl Row {
                 Route::SharedSession(id) => format!("shared_session-{id}"),
                 _ => return None,
             },
+            Self::FullText(hit) => format!("fulltext-{}", hit.session_id.0),
             Self::Entity(entity) => format!("{}-{}", entity.kind.key(), entity.id),
             Self::Heading { .. } | Self::Gap => return None,
         })
@@ -201,6 +249,7 @@ impl Row {
         match self {
             Self::Page(page) => Some((page_route(*page), true)),
             Self::Note { note, .. } => Some((note.route.clone(), false)),
+            Self::FullText(hit) => Some((Route::Session(hit.session_id.clone()), false)),
             Self::Entity(entity) => {
                 let id = entity.id.clone();
                 let route = match entity.kind {
@@ -233,10 +282,12 @@ fn page_route(page: Page) -> Route {
 }
 
 #[cfg(test)]
+#[cfg(test)]
 pub fn rows(notes: &[Note], recent: &[SessionId], query: &str) -> Vec<Row> {
     rows_for_locale(notes, &[], recent, query, crate::i18n::SOURCE_LOCALE)
 }
 
+#[cfg(test)]
 pub fn rows_for_locale(
     notes: &[Note],
     entities: &[Entity],
@@ -359,6 +410,156 @@ pub fn rows_for_locale(
     rows
 }
 
+pub fn memento_rows_for_locale(
+    notes: &[Note],
+    entities: &[Entity],
+    recent: &[SessionId],
+    full_text: &[FullTextHit],
+    folders_only_entities: bool,
+    query: &str,
+    locale: &str,
+) -> Vec<Row> {
+    let locale = crate::i18n::resolve_display_locale(locale);
+    let trimmed = query.trim();
+    let empty = trimmed.is_empty();
+    let label_matches = |label: &'static str, query: &str| {
+        [label, crate::i18n::t_static(locale, label)]
+            .iter()
+            .any(|text| crate::i18n::label_contains(text, query, locale))
+    };
+    let pages = PAGES
+        .iter()
+        .copied()
+        .filter(|page| is_memento_local_page(*page))
+        .chain([SETTINGS])
+        .filter(|page| {
+            if empty {
+                page.id == SETTINGS.id || opens_workspace(*page)
+            } else {
+                [Some(page.label), Some(page.group), hint(*page)]
+                    .into_iter()
+                    .flatten()
+                    .chain(former_labels(*page).iter().copied())
+                    .any(|label| label_matches(label, trimmed))
+            }
+        })
+        .collect::<Vec<_>>();
+    let lower = query.to_lowercase();
+    let query_words = lower
+        .split_whitespace()
+        .map(|word| {
+            let mut typed = String::new();
+            push_typed(&mut typed, word);
+            let hangul = typed.chars().any(|c| ('ㄱ'..='ㅣ').contains(&c));
+            (typed, hangul)
+        })
+        .collect::<Vec<_>>();
+    let words_match = |words: &str| {
+        query_words.iter().all(|(query, hangul)| {
+            words.split(' ').any(|word| {
+                word.starts_with(query.as_str())
+                    || (*hangul
+                        && word
+                            .split_once('@')
+                            .map_or(word, |(local, _)| local)
+                            .contains(query.as_str()))
+            })
+        })
+    };
+    let untitled = label_matches("Untitled", query);
+    let matches = |note: &&Note| {
+        empty
+            || if note.title.is_empty() {
+                untitled
+            } else {
+                note.title.to_lowercase().contains(&lower)
+            }
+            || words_match(&note.participants)
+    };
+    let full_text_ids: std::collections::HashSet<&SessionId> = if empty {
+        std::collections::HashSet::new()
+    } else {
+        full_text.iter().map(|hit| &hit.session_id).collect()
+    };
+    let is_in_full_text = |note: &Note| match &note.route {
+        Route::Session(id) => full_text_ids.contains(id),
+        _ => false,
+    };
+    let recent = recent
+        .iter()
+        .take(MAX_RECENT_DISPLAY)
+        .filter_map(|id| {
+            let route = Route::Session(id.clone());
+            notes.iter().find(|note| note.route == route)
+        })
+        .collect::<Vec<_>>();
+    let others = notes
+        .iter()
+        .filter(|note| !recent.iter().any(|recent| recent.route == note.route))
+        .filter(|note| !is_in_full_text(note))
+        .filter(matches)
+        .collect::<Vec<_>>();
+    let recent = recent
+        .into_iter()
+        .filter(|note| !is_in_full_text(note))
+        .filter(matches)
+        .collect::<Vec<_>>();
+    let entities = Kind::ALL.map(|kind| {
+        if folders_only_entities && kind != Kind::Folder {
+            return Vec::new();
+        }
+        entities
+            .iter()
+            .filter(|entity| !empty && entity.kind == kind && words_match(&entity.words))
+            .take(MAX_ENTITIES)
+            .map(|entity| Row::Entity(entity.clone()))
+            .collect::<Vec<_>>()
+    });
+    let go_to = || pages.iter().copied().map(Row::Page).collect::<Vec<_>>();
+    let note_rows = |notes: Vec<&Note>, recent: bool| {
+        notes
+            .into_iter()
+            .map(|note| Row::Note {
+                note: note.clone(),
+                recent,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut rows = Vec::new();
+    let mut group = |label: &'static str, items: Vec<Row>| {
+        if items.is_empty() {
+            return;
+        }
+        let separator = !rows.is_empty();
+        if separator {
+            rows.push(Row::Gap);
+        }
+        rows.push(Row::Heading { label, separator });
+        rows.extend(items);
+    };
+    if !empty && !full_text.is_empty() {
+        let hit_rows = full_text
+            .iter()
+            .cloned()
+            .map(Row::FullText)
+            .collect::<Vec<_>>();
+        group("Matches", hit_rows);
+    }
+    if !empty {
+        group("Go to", go_to());
+    }
+    group("Recent", note_rows(recent, true));
+    if empty {
+        group("Go to", go_to());
+    }
+    for (kind, items) in Kind::ALL.into_iter().zip(entities) {
+        group(kind.heading(), items);
+    }
+    group("All Notes", note_rows(others, false));
+    rows
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Move {
     Next,
@@ -440,6 +641,7 @@ mod tests {
                 }
                 Row::Page(page) => format!("page:{}", page.id),
                 Row::Note { note, .. } => format!("{}", note.title),
+                Row::FullText(hit) => format!("hit:{}:{}", hit.badge(), hit.title),
                 Row::Entity(entity) => format!("{:?}:{}", entity.kind, entity.id).to_lowercase(),
                 Row::Gap => "gap".into(),
             })
@@ -863,5 +1065,66 @@ mod tests {
             );
         }
         assert!(rows_for_locale(&[], &[], &[], "BİLDİRİMLER", "en").is_empty());
+    }
+
+    #[test]
+    fn memento_search_strips_cloud_pages_and_renders_fulltext_hit_badges() {
+        let empty_rows = memento_rows_for_locale(
+            &library(),
+            &[],
+            &[SessionId("c".into())],
+            &[],
+            true,
+            "",
+            crate::i18n::SOURCE_LOCALE,
+        );
+        let pages: Vec<String> = outline(&empty_rows)
+            .into_iter()
+            .filter(|line| line.starts_with("page:"))
+            .collect();
+        assert_eq!(pages, ["page:folders", "page:templates", "page:settings"]);
+        assert!(
+            memento_rows_for_locale(&[], &[], &[], &[], true, "billing", "en").is_empty(),
+            "cloud billing page must not appear in Memento universal search"
+        );
+
+        let hits = vec![
+            FullTextHit {
+                session_id: SessionId("a".into()),
+                title: "Weekly product sync".into(),
+                snippet: "Agreed to cap Series A dilution at 18%".into(),
+                source: HitSource::Transcript,
+                speaker: Some("Marie".into()),
+                timestamp_ms: Some(858_000),
+            },
+            FullTextHit {
+                session_id: SessionId("b".into()),
+                title: "Customer call".into(),
+                snippet: "Next step: send revised term sheet".into(),
+                source: HitSource::Summary,
+                speaker: None,
+                timestamp_ms: None,
+            },
+        ];
+        assert_eq!(hits[0].badge(), "[Transcript · Marie @ 14:18]");
+        assert_eq!(hits[1].badge(), "[Summary]");
+
+        let matched = memento_rows_for_locale(
+            &library(),
+            &[],
+            &[SessionId("a".into())],
+            &hits,
+            true,
+            "dilution",
+            "en",
+        );
+        assert_eq!(
+            outline(&matched),
+            [
+                "Matches",
+                "hit:[Transcript · Marie @ 14:18]:Weekly product sync",
+                "hit:[Summary]:Customer call",
+            ]
+        );
     }
 }

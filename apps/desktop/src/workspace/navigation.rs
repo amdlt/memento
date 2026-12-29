@@ -19,6 +19,7 @@ pub enum Route {
     Human(Arc<str>),
     Organization(Arc<str>),
     Home,
+    ActionItems,
     Calendar,
     Changelog,
     Settings(Arc<str>),
@@ -89,7 +90,11 @@ impl Route {
     }
 
     pub fn persistent_pin(&self) -> bool {
-        self.pinnable() && !matches!(self, Self::Home | Self::Task(_) | Self::DailySummary(_))
+        self.pinnable()
+            && !matches!(
+                self,
+                Self::Home | Self::ActionItems | Self::Task(_) | Self::DailySummary(_)
+            )
     }
 
     fn historic(&self) -> bool {
@@ -107,6 +112,7 @@ impl Route {
             Self::Folders => "Folders",
             Self::Folder(_) => "Folder",
             Self::Home => "Home",
+            Self::ActionItems => "Open Action Items",
             Self::Calendar => "Calendar",
             Self::Changelog => "What's new",
             Self::Settings(_) => "Settings",
@@ -140,6 +146,7 @@ impl Route {
             | Self::Home => crate::i18n::t_resolved(self.label(), cx),
             Self::Edit(_) => crate::i18n::t_resolved("Edit page title", cx),
             Self::SharedPreview(_)
+            | Self::ActionItems
             | Self::Changelog
             | Self::Onboarding
             | Self::Task(_)
@@ -161,7 +168,7 @@ impl Route {
             Self::Onboarding => "onboarding",
             Self::DailySummary(_) => "daily_summary",
             Self::Home => "empty",
-            Self::Edit(_) | Self::Task(_) => return None,
+            Self::ActionItems | Self::Edit(_) | Self::Task(_) => return None,
         })
     }
 }

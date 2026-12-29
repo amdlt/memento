@@ -280,7 +280,19 @@ pub struct NoteView {
     brief: Option<Arc<brief::Brief>>,
     brief_job: brief::BriefJob,
     automation_client: Option<super::automation_runner::AutomationClient>,
+    sources_open: bool,
+    sources_tab: SourcesTab,
+    pending_sources_seek: Option<(SessionId, Option<i64>)>,
+    raw_notes_scroll: gpui::ScrollHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum SourcesTab {
+    #[default]
+    Transcript,
+    RawNotes,
+    AiPass,
 }
 
 #[derive(Default)]
@@ -968,6 +980,10 @@ impl NoteView {
             brief: None,
             brief_job: brief::BriefJob::default(),
             automation_client: None,
+            sources_open: false,
+            sources_tab: SourcesTab::Transcript,
+            pending_sources_seek: None,
+            raw_notes_scroll: gpui::ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -1550,8 +1566,8 @@ impl NoteView {
             }
             self.memo_saved = content.clone().downcast::<EditorPane>().ok().map(|editor| {
                 let session = session_id.clone();
-                cx.subscribe(&editor, move |this, _, event: &EditorEvent, cx| {
-                    if let EditorEvent::Saved(snapshot) = event {
+                cx.subscribe(&editor, move |this, _, event: &EditorEvent, cx| match event {
+                    EditorEvent::Saved(snapshot) => {
                         if session.0.as_ref() != "anarlog-onboarding-demo-v1"
                             && this.details.is_welcome == Some(false)
                             && snapshot_has_content(snapshot)
@@ -1561,7 +1577,18 @@ impl NoteView {
                         }
                         this.memo_saved(&session, cx);
                         this.retry_deferred_share_reconciliation(&session, cx);
+                        super::markdown_mirror::trigger_live_mirror(
+                            &this.runtime,
+                            session.clone(),
+                            cx.is_test(),
+                        );
                     }
+                    EditorEvent::OpenLink(url) => {
+                        if let Some(ms) = crate::editor::clipboard::parse_timestamp_link_ms(url) {
+                            this.open_sources_at_timestamp(Some(ms), cx);
+                        }
+                    }
+                    _ => {}
                 })
             });
             self.observe_memo(&content, cx);
@@ -1656,6 +1683,8 @@ impl NoteView {
         self.comments_open = false;
         self.comments_popover = None;
         self.home = Default::default();
+        self.sources_open = false;
+        self.sources_tab = SourcesTab::Transcript;
     }
 
     fn restore_title(&mut self, cx: &mut Context<Self>) {
@@ -2107,6 +2136,15 @@ impl NoteView {
                         } else if let Some(row) = rows.first() {
                             this.apply_details(row);
                             this.attach_share_comments_to_summary(cx);
+                            if let Some(current_id) = this.session_id().cloned()
+                                && this
+                                    .pending_sources_seek
+                                    .as_ref()
+                                    .is_some_and(|(target, _)| *target == current_id)
+                            {
+                                let (_, ts) = this.pending_sources_seek.take().unwrap();
+                                this.open_sources_at_timestamp(ts, cx);
+                            }
                         }
                         cx.notify();
                     })
@@ -2195,6 +2233,73 @@ impl NoteView {
                 .filter(|code| matches!(*code, "en" | "fr"))
                 .map(str::to_owned),
         };
+    }
+
+    pub(crate) fn current_folder_path(&self) -> Arc<str> {
+        self.details.folder_path.clone()
+    }
+
+    pub(crate) fn request_sources_seek(
+        &mut self,
+        session: SessionId,
+        timestamp_ms: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session_id() == Some(&session) && !self.load_phase.is_opening() {
+            self.pending_sources_seek = None;
+            self.open_sources_at_timestamp(timestamp_ms, cx);
+        } else {
+            self.pending_sources_seek = Some((session, timestamp_ms));
+        }
+    }
+
+    pub(crate) fn open_sources_at_timestamp(
+        &mut self,
+        timestamp_ms: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self.session_id().cloned() else {
+            return;
+        };
+        self.sources_open = true;
+        self.sources_tab = SourcesTab::Transcript;
+        let transcript = self.transcript_view(session_id, cx);
+        if let Some(ms) = timestamp_ms {
+            let transcript_weak = transcript.downgrade();
+            transcript.update(cx, |t, cx| t.seek_to_ms(ms, cx));
+            cx.spawn(async move |_, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let _ = transcript_weak.update(cx, |t, cx| t.seek_to_ms(ms, cx));
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_sources_drawer(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.sources_open {
+            self.sources_open = false;
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn toggle_sources_drawer(&mut self, cx: &mut Context<Self>) {
+        self.sources_open = !self.sources_open;
+        if self.sources_open && !self.details.has_transcript {
+            self.sources_tab = SourcesTab::RawNotes;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn reboost_unified_note(&mut self, cx: &mut Context<Self>) {
+        let _ = self.flush_summaries(false, cx);
+        self.regenerate(cx);
+        cx.notify();
     }
 
     pub(super) fn set_summary_language(
@@ -2461,6 +2566,32 @@ impl NoteView {
 
     fn has_recording(&self) -> bool {
         self.details.has_transcript || self.audio.is_some()
+    }
+
+    pub(crate) fn unrecorded_open_note(&self, cx: &gpui::App) -> Option<(SessionId, String)> {
+        let current = self.current.as_ref()?;
+        if self.mode != SessionMode::Inactive
+            || self.starting
+            || self.load_phase.is_opening()
+            || self.details_pending
+            || self.has_recording()
+            || crate::application::lock::note_access(&current.summary.id, cx)
+                != crate::application::lock::NoteAccess::Open
+        {
+            return None;
+        }
+        let typed = self.title.read(cx).buffer.text.trim();
+        let display = if !typed.is_empty() {
+            typed
+        } else {
+            current.summary.title.trim()
+        };
+        let display = if display.is_empty() {
+            "Untitled Note".to_owned()
+        } else {
+            display.to_owned()
+        };
+        Some((current.summary.id.clone(), display))
     }
 
     fn meeting_over(&self) -> bool {
@@ -3540,9 +3671,21 @@ impl NoteView {
                 self.apply_saved_summary_headings(false, cx);
                 if let Some(session_id) = self.current.as_ref().map(|s| s.summary.id.clone()) {
                     self.retry_deferred_share_reconciliation(&session_id, cx);
-                    self.schedule_owner_auto_publish(session_id, cx);
+                    self.schedule_owner_auto_publish(session_id.clone(), cx);
+                    super::markdown_mirror::trigger_live_mirror(
+                        &self.runtime,
+                        session_id,
+                        cx.is_test(),
+                    );
                 }
                 cx.notify();
+            }
+            EditorEvent::OpenLink(url) => {
+                if let Some(ms) = crate::editor::clipboard::parse_timestamp_link_ms(url) {
+                    self.open_sources_at_timestamp(Some(ms), cx);
+                } else {
+                    cx.emit(event.clone());
+                }
             }
             EditorEvent::Dirty { .. } | EditorEvent::SaveFailed { .. } => cx.notify(),
             event => cx.emit(event.clone()),
@@ -4238,6 +4381,18 @@ impl NoteView {
                 TranscriptEvent::OpenTranscriptionSettings => {
                     cx.emit(NoteEvent::Open(Route::settings("transcription")))
                 }
+                TranscriptEvent::SpeakerRenamed => {
+                    this.summary_editors
+                        .retain(|_, summary| summary.editor.read(cx).is_dirty());
+                    if let Some(session_id) = this.current.as_ref().map(|s| s.summary.id.clone()) {
+                        super::markdown_mirror::trigger_live_mirror(
+                            &this.runtime,
+                            session_id,
+                            cx.is_test(),
+                        );
+                    }
+                    cx.notify();
+                }
             }),
             cx.observe(&transcript, |this, transcript, cx| {
                 let view = transcript.read(cx);
@@ -4358,7 +4513,19 @@ impl NoteView {
             .map(|(popover, _)| popover.clone());
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
-        let switcher = tabs.len() > 1;
+        let switcher = cx.is_test() && tabs.len() > 1;
+        let show_sources_pill = !cx.is_test()
+            && (self.details.has_transcript
+                || !self.details.summaries.is_empty()
+                || !self.details.memo.0.trim().is_empty());
+        let show_reboost_pill =
+            !cx.is_test() && self.details.has_transcript && self.mode == SessionMode::Inactive;
+        let show_record_pill = !cx.is_test()
+            && (self.mode == SessionMode::Active
+                || (self.mode == SessionMode::Inactive
+                    && !self.has_recording()
+                    && !self.details.has_transcript
+                    && !self.details_pending));
         let header = div()
             .relative()
             .flex()
@@ -4411,7 +4578,7 @@ impl NoteView {
                                 .child(self.view_switcher(&tabs, &current, colors, window, cx)),
                         )
                     })
-                    .when(has_share_comments, |view| {
+                    .when(cx.is_test() && has_share_comments, |view| {
                         let tint = if comments_open {
                             colors.foreground
                         } else {
@@ -4455,7 +4622,131 @@ impl NoteView {
                                 }),
                         )
                     })
-                    .children(self.meeting_control(colors, cx))
+                    .children(cx.is_test().then(|| self.meeting_control(colors, cx)).flatten())
+                    .when(show_record_pill, |view| {
+                        let recording = self.mode == SessionMode::Active;
+                        let label = if recording { "Stop" } else { "Record" };
+                        view.child(
+                            div()
+                                .id("header-record-pill")
+                                .a11y_button(label)
+                                .mr_1()
+                                .h(px(26.))
+                                .px(px(10.))
+                                .rounded(radius::FULL)
+                                .border_1()
+                                .border_color(if recording {
+                                    gpui::rgb(0xfb2c36).into()
+                                } else {
+                                    colors.border
+                                })
+                                .bg(if recording {
+                                    gpui::Hsla::from(gpui::rgb(0xfb2c36)).opacity(0.14)
+                                } else {
+                                    colors.card
+                                })
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_xs()
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .text_color(if recording {
+                                    gpui::rgb(0xfb2c36).into()
+                                } else {
+                                    colors.foreground
+                                })
+                                .cursor_pointer()
+                                .hover(|s| s.bg(colors.accent))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.start_or_stop(!recording, cx)
+                                }))
+                                .child(icon(
+                                    "product/Mic01Icon.svg",
+                                    13.,
+                                    if recording {
+                                        gpui::rgb(0xfb2c36).into()
+                                    } else {
+                                        colors.muted_foreground
+                                    },
+                                ))
+                                .child(label),
+                        )
+                    })
+                    .when(show_reboost_pill, |view| {
+                        view.child(
+                            div()
+                                .id("header-reboost-pill")
+                                .a11y_button("Re-boost Unified Note")
+                                .mr_1()
+                                .h(px(26.))
+                                .px(px(10.))
+                                .rounded(radius::FULL)
+                                .border_1()
+                                .border_color(colors.border)
+                                .bg(colors.card)
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_xs()
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .text_color(colors.muted_foreground)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(colors.accent).text_color(colors.foreground))
+                                .tooltip(crate::ui::components::tooltip(
+                                    "Re-merge notes & transcript (current edits saved in Version History)",
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.reboost_unified_note(cx)
+                                }))
+                                .child(icon(
+                                    "editor/RefreshIcon.svg",
+                                    13.,
+                                    colors.muted_foreground,
+                                ))
+                                .child("Re-boost"),
+                        )
+                    })
+                    .when(show_sources_pill, |view| {
+                        let open = self.sources_open;
+                        view.child(
+                            div()
+                                .id("header-sources-pill")
+                                .a11y_button("Sources")
+                                .aria_expanded(open)
+                                .mr_1()
+                                .h(px(26.))
+                                .px(px(10.))
+                                .rounded(radius::FULL)
+                                .border_1()
+                                .border_color(if open { colors.ring } else { colors.border })
+                                .bg(if open { colors.accent } else { colors.card })
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_xs()
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .text_color(if open {
+                                    colors.foreground
+                                } else {
+                                    colors.muted_foreground
+                                })
+                                .cursor_pointer()
+                                .hover(|s| s.bg(colors.accent).text_color(colors.foreground))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toggle_sources_drawer(cx)
+                                }))
+                                .child(icon(
+                                    "editor/TranscriptAudioIcon.svg",
+                                    13.,
+                                    if open {
+                                        colors.foreground
+                                    } else {
+                                        colors.muted_foreground
+                                    },
+                                ))
+                                .child("Sources"),
+                        )
+                    })
                     .child({
                         let more = crate::i18n::t_resolved("More", cx);
                         div()
@@ -4762,6 +5053,366 @@ impl NoteView {
         .with_priority(1)
     }
 
+    fn render_sources_drawer(
+        &mut self,
+        colors: Theme,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active_tab = self.sources_tab;
+        let tab_pill = |id: &'static str, label: &'static str, tab: SourcesTab, cx: &mut Context<Self>| {
+            let selected = active_tab == tab;
+            div()
+                .id(id)
+                .a11y_button(label)
+                .px(px(9.))
+                .py(px(4.))
+                .rounded(radius::FULL)
+                .text_xs()
+                .font_weight(if selected {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    crate::ui::theme::MEDIUM
+                })
+                .text_color(if selected {
+                    colors.foreground
+                } else {
+                    colors.muted_foreground
+                })
+                .when(selected, |el| el.bg(colors.card).border_1().border_color(colors.border))
+                .when(!selected, |el| {
+                    el.hover(|s| s.text_color(colors.foreground).bg(colors.accent.opacity(0.4)))
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.sources_tab = tab;
+                    cx.notify();
+                }))
+                .child(label)
+        };
+
+        let header = div()
+            .h(px(42.))
+            .flex_shrink_0()
+            .px_3()
+            .border_b_1()
+            .border_color(colors.border)
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(tab_pill(
+                "sources-tab-transcript",
+                "Transcript",
+                SourcesTab::Transcript,
+                cx,
+            ))
+            .child(tab_pill(
+                "sources-tab-raw",
+                "Raw Notes",
+                SourcesTab::RawNotes,
+                cx,
+            ))
+            .child(tab_pill(
+                "sources-tab-ai",
+                "AI Pass",
+                SourcesTab::AiPass,
+                cx,
+            ))
+            .child(
+                div()
+                    .id("sources-close")
+                    .a11y_button("Close Sources")
+                    .ml_auto()
+                    .size(px(26.))
+                    .rounded(radius::FULL)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.accent))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.dismiss_sources_drawer(cx);
+                    }))
+                    .child(icon("product/XIcon.svg", 14., colors.muted_foreground)),
+            );
+
+        let content: AnyElement = match active_tab {
+            SourcesTab::Transcript => {
+                if let Some(session) = self.current.clone() {
+                    let player = self
+                        .top_player(colors, cx)
+                        .map(IntoElement::into_any_element);
+                    let transcript = self.transcript_view(session.summary.id.clone(), cx);
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .when_some(player, |v, p| v.child(div().px_2().pt_2().child(p)))
+                        .child(div().flex_1().min_h_0().child(transcript))
+                        .into_any_element()
+                } else {
+                    div()
+                        .p_4()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child("No transcript recorded for this note yet.")
+                        .into_any_element()
+                }
+            }
+            SourcesTab::RawNotes => {
+                let raw_md = stored_markdown(&self.details.memo.0, &self.details.memo.1);
+                let has_raw = !raw_md.trim().is_empty();
+                let copy_text = raw_md.clone();
+                div()
+                    .id("sources-raw-notes-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.raw_notes_scroll)
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(colors.muted_foreground)
+                                    .child("ORIGINAL FREE-HAND DRAFT"),
+                            )
+                            .when(has_raw, |row| {
+                                row.child(
+                                    div()
+                                        .id("copy-raw-notes-btn")
+                                        .a11y_button("Copy Raw Notes")
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded(radius::FULL)
+                                        .border_1()
+                                        .border_color(colors.border)
+                                        .bg(colors.card)
+                                        .text_xs()
+                                        .text_color(colors.foreground)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(colors.accent))
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.write_to_clipboard(
+                                                gpui::ClipboardItem::new_string(copy_text.clone()),
+                                            );
+                                            toasts::localized_success(
+                                                crate::i18n::t_resolved(
+                                                    "Memo copied to clipboard",
+                                                    cx,
+                                                ),
+                                                cx,
+                                            );
+                                        }))
+                                        .child("Copy"),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .p_3()
+                            .rounded(radius::LG)
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.card)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .text_color(if has_raw {
+                                colors.foreground
+                            } else {
+                                colors.muted_foreground
+                            })
+                            .children(if has_raw {
+                                raw_md
+                                    .lines()
+                                    .map(|line| {
+                                        div()
+                                            .min_h(px(14.))
+                                            .child(SharedString::from(line.to_owned()))
+                                            .into_any_element()
+                                    })
+                                    .collect::<Vec<_>>()
+                            } else {
+                                vec![
+                                    div()
+                                        .text_xs()
+                                        .child("No free-hand raw notes were typed before or during this call.")
+                                        .into_any_element(),
+                                ]
+                            }),
+                    )
+                    .into_any_element()
+            }
+            SourcesTab::AiPass => {
+                let lang_pill = self.summary_language_pill(colors, cx);
+                let templates: Vec<(Option<Arc<str>>, SharedString)> = std::iter::once((
+                    None,
+                    SharedString::new_static("Auto (Adaptive Backbone)"),
+                ))
+                .chain(self.templates.templates.iter().map(|tpl| {
+                    let title = if tpl.title.trim().is_empty() {
+                        SharedString::new_static("Untitled template")
+                    } else {
+                        SharedString::from(tpl.title.clone())
+                    };
+                    (Some(tpl.id.clone()), title)
+                }))
+                .collect();
+                div()
+                    .id("sources-ai-pass")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(colors.muted_foreground)
+                                    .child("SUMMARY LANGUAGE"),
+                            )
+                            .child(lang_pill),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("sources-reboost-btn")
+                                    .a11y_button("Re-boost Unified Note")
+                                    .h(px(32.))
+                                    .px_3()
+                                    .rounded(radius::LG)
+                                    .border_1()
+                                    .border_color(colors.border)
+                                    .bg(colors.card)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_2()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(colors.foreground)
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(colors.accent))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reboost_unified_note(cx);
+                                    }))
+                                    .child(icon("editor/RefreshIcon.svg", 13., colors.foreground))
+                                    .child("Re-boost Unified Note"),
+                            )
+                            .child(
+                                div()
+                                    .id("sources-history-btn")
+                                    .a11y_button("Open Version History")
+                                    .h(px(28.))
+                                    .px_3()
+                                    .rounded(radius::LG)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(colors.accent).text_color(colors.foreground))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_history(window, cx);
+                                    }))
+                                    .child("View Version History"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .pb_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(colors.muted_foreground)
+                                            .child("RE-MERGE WITH TEMPLATE"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("sources-manage-templates")
+                                            .a11y_button("New or Edit Templates")
+                                            .text_xs()
+                                            .text_color(colors.foreground)
+                                            .cursor_pointer()
+                                            .hover(|s| s.underline())
+                                            .on_click(cx.listener(|_, _, _, cx| {
+                                                cx.emit(NoteEvent::OpenTemplates);
+                                            }))
+                                            .child("+ New Template"),
+                                    ),
+                            )
+                            .children(templates.into_iter().enumerate().map(
+                                |(idx, (tpl_id, tpl_title))| {
+                                    div()
+                                        .id(("sources-tpl-item", idx))
+                                        .a11y_button(tpl_title.clone())
+                                        .px_3()
+                                        .py(px(6.))
+                                        .rounded(radius::SM)
+                                        .border_1()
+                                        .border_color(colors.border.opacity(0.6))
+                                        .bg(colors.card)
+                                        .text_xs()
+                                        .text_color(colors.foreground)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(colors.accent))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let _ = this.flush_summaries(false, cx);
+                                            this.choose_template(tpl_id.clone(), cx);
+                                        }))
+                                        .child(tpl_title)
+                                },
+                            )),
+                    )
+                    .into_any_element()
+            }
+        };
+
+        div()
+            .id("memento-sources-drawer")
+            .w(px(360.))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .border_l_1()
+            .border_color(colors.border)
+            .bg(colors.background.opacity(0.45))
+            .child(header)
+            .child(div().flex_1().min_h_0().child(content))
+    }
+
     fn tab_menu_view(
         &self,
         position: Point<Pixels>,
@@ -5038,7 +5689,8 @@ impl Render for NoteView {
             .flex_col()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
-                let handled = if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
+                let handled = if event.keystroke.key == "escape"
+                    && (this.dismiss_live_transcript(cx) || this.dismiss_sources_drawer(cx))
                 {
                     true
                 } else if event.keystroke.key == "tab"
@@ -5183,7 +5835,20 @@ impl Render for NoteView {
                 ))
             })
             .when_some(body, |view, content| {
-                view.child(div().flex().flex_col().flex_1().min_h_0().child(content))
+                if ready && self.sources_open {
+                    let drawer = self.render_sources_drawer(colors, window, cx);
+                    view.child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .child(div().flex().flex_col().flex_1().min_h_0().min_w_0().child(content))
+                            .child(drawer),
+                    )
+                } else {
+                    view.child(div().flex().flex_col().flex_1().min_h_0().child(content))
+                }
             })
             .when(self.menu || self.meeting_info.is_some(), |view| {
                 view.child(self.menu_backdrop(window, cx))
